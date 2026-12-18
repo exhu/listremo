@@ -12,5 +12,6 @@ version (unittest) {
   import orglistremo.output.formatter;
   import orglistremo.output.html;
   import orglistremo.output.options;
+  import orglistremo.output.thumbs;
   import orglistremo.output.units;
 }

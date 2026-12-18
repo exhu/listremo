@@ -117,6 +117,27 @@
       margin-right: 0.4rem;
       font-size: 1rem;
     }
+    .thumb-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-right: 0.5rem;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background-color: var(--bg);
+      padding: 2px;
+      line-height: 0;
+    }
+    .thumb-img {
+      display: block;
+      max-width: 64px;
+      max-height: 64px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 2px;
+    }
     .name {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-weight: 500;

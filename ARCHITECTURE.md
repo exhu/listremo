@@ -42,6 +42,8 @@
   - `console.d`: ANSI colorized table formatting and progress rendering.
   - `csv.d`: RFC 4180 compliant CSV stream generation.
   - `html.d`: Standalone interactive HTML report generation.
+  - `thumbs.d`: Read-only thumbnail lookup and lazy `<name>_img/` export for
+    HTML reports.
 - `source/orglistremo/internal/`: Internal utilities and platform support.
   - `assets.d`: Inlined CSS/JS report assets compiled via `-Jassets`.
   - `os.d`: Platform OS abstractions (free disk space, hostname, PID alive).
@@ -87,8 +89,9 @@
   slashes and no leading slash.
 - Dependency Layering: CLI modules depend on `sync`, `db`, and `output`. `db`
   and `sync` do not depend on `cli`. Output formats depend on `model`,
-  `output/options.d`, `output/units.d`, and internal/progress helpers
-  (`sync/progress.d`, `internal/os.d`, `internal/assets.d`).
+  `output/options.d`, `output/units.d`, internal/progress helpers
+  (`sync/progress.d`, `internal/os.d`, `internal/assets.d`), and read-only
+  `thumb` helpers for optional HTML thumbnail export.
 - Error Handling: CLI commands trap expected exceptions, report errors to
   `stderr`, and return non-zero exit codes. Rollback handlers (`scope(failure)`)
   clean up locks and staging tables.

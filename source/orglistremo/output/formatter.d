@@ -9,6 +9,9 @@ import orglistremo.output.csv :
 import orglistremo.output.html :
   printHtmlDuplicates, printHtmlEntries, printHtmlRoots, printHtmlUnique;
 import orglistremo.output.options : OutputFormat, OutputOptions;
+import orglistremo.output.thumbs : HtmlThumbExporter;
+import std.file : exists, mkdirRecurse;
+import std.path : dirName;
 import std.stdio : File, stdout;
 
 package(orglistremo):
@@ -20,6 +23,7 @@ void outputRoots(
 ) {
   dispatchFormat!(
     RootSummary[],
+    false,
     printCsvRoots,
     printHtmlRoots,
     printConsoleRoots
@@ -33,6 +37,7 @@ void outputEntries(
 ) {
   dispatchFormat!(
     Entry[],
+    true,
     printCsvEntries,
     printHtmlEntries,
     printConsoleEntries
@@ -46,6 +51,7 @@ void outputDuplicates(
 ) {
   dispatchFormat!(
     DuplicateGroup[],
+    true,
     printCsvDuplicates,
     printHtmlDuplicates,
     printConsoleDuplicates
@@ -59,6 +65,7 @@ void outputUnique(
 ) {
   dispatchFormat!(
     Entry[],
+    true,
     printCsvUnique,
     printHtmlUnique,
     printConsoleUnique
@@ -67,20 +74,64 @@ void outputUnique(
 
 private:
 
-void dispatchFormat(T, alias csvFn, alias htmlFn, alias consoleFn)(
+void dispatchFormat(
+  T,
+  bool supportsThumbs,
+  alias csvFn,
+  alias htmlFn,
+  alias consoleFn
+)(
   in T items,
   in OutputOptions options,
   File outStream
 ) {
+  static if (supportsThumbs) {
+    HtmlThumbExporter exporter;
+    if (options.format == OutputFormat.html &&
+        options.thumbs.thumbsDbPath.length > 0) {
+      string errMsg;
+      if (!HtmlThumbExporter.open(
+        options.thumbs, options.outputPath, exporter, errMsg
+      )) {
+        throw new Exception(errMsg);
+      }
+    }
+    scope (exit) {
+      if (exporter !is null) {
+        exporter.close();
+      }
+    }
+  }
+
+  File targetStream = outStream;
+  bool ownsFile = false;
+  if (options.outputPath.length > 0) {
+    const string parent = dirName(options.outputPath);
+    if (parent.length > 0 && parent != "." && !exists(parent)) {
+      mkdirRecurse(parent);
+    }
+    targetStream = File(options.outputPath, "wb");
+    ownsFile = true;
+  }
+  scope (exit) {
+    if (ownsFile) {
+      targetStream.close();
+    }
+  }
+
   final switch (options.format) {
     case OutputFormat.csv:
-      csvFn(items, outStream);
+      csvFn(items, targetStream);
       break;
     case OutputFormat.html:
-      htmlFn(items, options, outStream);
+      static if (supportsThumbs) {
+        htmlFn(items, options, targetStream, exporter);
+      } else {
+        htmlFn(items, options, targetStream);
+      }
       break;
     case OutputFormat.console:
-      consoleFn(items, options, outStream);
+      consoleFn(items, options, targetStream);
       break;
   }
 }

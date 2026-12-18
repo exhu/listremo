@@ -1,5 +1,6 @@
 module orglistremo.output.options;
 
+import orglistremo.thumb.model : defaultThumbSize, ThumbFormat;
 import std.stdio : writeln;
 
 enum OutputFormat {
@@ -60,10 +61,22 @@ struct Styler {
   bool enabled;
 }
 
+struct OutputThumbOptions {
+  string thumbsDbPath;
+  string dataDir;
+  uint size = defaultThumbSize;
+  bool hasSize;
+  ThumbFormat format = ThumbFormat.webp;
+  bool hasFormat;
+  uint busyTimeoutMs = 60_000;
+}
+
 struct OutputOptions {
   OutputFormat format = OutputFormat.console;
   Styler styler;
   bool fullHash = false;
+  string outputPath;
+  OutputThumbOptions thumbs;
 }
 
 void info(in OutputOptions opts, string msg) {

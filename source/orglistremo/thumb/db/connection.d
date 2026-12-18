@@ -3,12 +3,14 @@ module orglistremo.thumb.db.connection;
 import d2sqlite3 : Database, ResultRange, Statement;
 import orglistremo.config : ensureDbDirectory;
 import orglistremo.db.connection :
-  DbOpenResult, openRawConnection, readDbSchemaVersion;
+  DbOpenResult, hasTable, openRawConnection, openReadOnlyDatabase,
+  readDbSchemaVersion;
 import orglistremo.db.migration : applyWritePragmas;
 import orglistremo.thumb.db.migration :
   createThumbTablesV1, insertThumbVersionRow, ThumbVersionRow;
 import orglistremo.thumb.db.schema_version : thumbSchemaVersion;
 import std.datetime.systime : Clock;
+import std.file : exists;
 
 DbOpenResult openThumbsDatabaseChecked(
   string dbPath,
@@ -34,6 +36,32 @@ DbOpenResult openThumbsDatabaseChecked(
 
   applyWritePragmas(db);
   return DbOpenResult(db, dbVer, false);
+}
+
+bool openThumbsDatabaseReadOnly(
+  string dbPath,
+  uint busyTimeoutMs,
+  out Database db,
+  out int dbSchemaVersion,
+  out string errorMsg
+) {
+  if (dbPath.length == 0 || !exists(dbPath)) {
+    errorMsg = "Thumbnail database does not exist: " ~ dbPath;
+    return false;
+  }
+  try {
+    db = openReadOnlyDatabase(dbPath, busyTimeoutMs);
+  } catch (Exception e) {
+    errorMsg = "Failed to open thumbnail database: " ~ e.msg;
+    return false;
+  }
+  if (!hasTable(db, "thumbnails")) {
+    db.close();
+    errorMsg = "Thumbnail database is missing required 'thumbnails' table.";
+    return false;
+  }
+  dbSchemaVersion = readDbSchemaVersion(db);
+  return true;
 }
 
 private:
@@ -66,4 +94,18 @@ unittest {
   assert(legacyRes.isReadOnly);
   assert(legacyRes.dbSchemaVersion == 0);
   legacyRes.db.close();
+
+  Database roDb;
+  int roVer;
+  string errMsg;
+  const string missing = tmp.subPath("missing.db");
+  assert(!openThumbsDatabaseReadOnly(missing, 5000, roDb, roVer, errMsg));
+  assert(!exists(missing));
+  assert(!openThumbsDatabaseReadOnly(path, 5000, roDb, roVer, errMsg));
+
+  const string validPath = tmp.subPath("valid.db");
+  openThumbsDatabaseChecked(validPath).db.close();
+  assert(openThumbsDatabaseReadOnly(validPath, 5000, roDb, roVer, errMsg));
+  assert(roVer == thumbSchemaVersion);
+  roDb.close();
 }

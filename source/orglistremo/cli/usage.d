@@ -62,6 +62,11 @@ Global Options:
   --format <console|csv|html>  Output format (default: console)
   --csv                        Shorthand for --format csv
   --html                       Shorthand for --format html
+  -o, --output <path>          Write formatted output to file
+  --thumbs-db <path>           Thumbnails SQLite DB (HTML + --output only)
+  --thumb-size <size>          Thumbnail size filter (preset or pixels)
+  --thumb-format <fmt>         Thumbnail format filter (webp, jpeg, png, jxl)
+  --thumbs-data-dir <path>     Directory for external thumbnail files
   --color <auto|always|never>  Control ANSI colors
   --full-hash                  Show full 64-char hashes
   --busy-timeout <ms>          SQLite busy timeout in ms (def: 60000)`;

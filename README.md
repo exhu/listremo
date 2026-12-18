@@ -61,7 +61,8 @@ The application answers key questions about cataloged storage:
     hashes via `--full-hash`.
   - Machine-readable RFC 4180 compliant CSV export (`--csv` or `--format csv`).
   - Standalone HTML with collapsible directory trees (`--html` or
-    `--format html`).
+    `--format html`), plus optional inline thumbnail previews via
+    `--thumbs-db` when writing to a file with `-o`/`--output`.
 - Database and storage:
   - SQLite database backend with Write-Ahead Logging (WAL) and foreign keys.
   - Configurable database path via `--db <path>`, `LISTREMO_DB` environment
@@ -75,6 +76,18 @@ The application answers key questions about cataloged storage:
 - `--format <console|csv|html>`: Output format (default: `console`).
 - `--csv`: Shorthand for `--format csv`.
 - `--html`: Shorthand for `--format html`.
+- `-o, --output <path>`: Write formatted output to a file instead of `stdout`.
+- `--thumbs-db <path>`: Path to `thumbs.db` (read-only) to export thumbnails
+  into `<output-without-ext>_img/` for HTML reports. Requires `--html` and
+  `-o`/`--output`.
+- `--thumb-size <size>`: Optional exact thumbnail size filter (`tiny`,
+  `normal`, `large`, `xlarge`, `xxlarge`, or pixels). When omitted, selects the
+  closest available size to `256` (preferring larger on ties).
+- `--thumb-format <fmt>`: Optional exact thumbnail format filter (`webp`,
+  `jpeg`/`jpg`, `png`, `jxl`). When omitted, prefers `webp` > `jpeg` > `png` >
+  `jxl`.
+- `--thumbs-data-dir <path>`: Optional directory override for external
+  thumbnail files (defaults to `LISTREMO_THUMBS_DIR` or sibling `thumbs_data/`).
 - `--color <auto|always|never>`: Control ANSI color rendering.
 - `--full-hash`: Display full 64-character SHA-256 hashes in console output.
 

@@ -5,6 +5,7 @@ import orglistremo.model :
   countEntries, DuplicateGroup, DuplicateStats, Entry, EntryStats, RootSummary,
   summarizeDuplicates;
 import orglistremo.output.options : OutputOptions;
+import orglistremo.output.thumbs : ExportedThumb, HtmlThumbExporter;
 import orglistremo.output.units :
   formatEntryType, formatFreeSpace, formatHash, formatLastSync,
   formatSizeHuman, formatSizeHumanBuf, formatUnixTimeBuf;
@@ -33,10 +34,12 @@ void printHtmlRoots(
   writeHtmlDocFooter(outStream);
 }
 
+/// `thumbExporter` may be null to render without thumbnails.
 void printHtmlEntries(
   in Entry[] entries,
   in OutputOptions options,
-  File outStream = stdout
+  File outStream = stdout,
+  HtmlThumbExporter thumbExporter = null
 ) {
   writeHtmlDocHeader(outStream, "listremo - Entries");
 
@@ -55,16 +58,18 @@ void printHtmlEntries(
   if (entries.length == 0) {
     outStream.writeln(`  <p class="empty">No entries found.</p>`);
   } else {
-    renderEntryTrees(entries, options, outStream);
+    renderEntryTrees(entries, HtmlWriter(outStream, options, thumbExporter));
   }
 
   writeHtmlDocFooter(outStream);
 }
 
+/// `thumbExporter` may be null to render without thumbnails.
 void printHtmlDuplicates(
   in DuplicateGroup[] groups,
   in OutputOptions options,
-  File outStream = stdout
+  File outStream = stdout,
+  HtmlThumbExporter thumbExporter = null
 ) {
   writeHtmlDocHeader(outStream, "listremo - Duplicates");
 
@@ -83,18 +88,21 @@ void printHtmlDuplicates(
   if (groups.length == 0) {
     outStream.writeln(`  <p class="empty">No duplicate entries found.</p>`);
   } else {
+    HtmlWriter writer = HtmlWriter(outStream, options, thumbExporter);
     foreach (idx, ref const g; groups) {
-      renderDuplicateGroup(g, idx + 1, HtmlWriter(outStream, options));
+      renderDuplicateGroup(g, idx + 1, writer);
     }
   }
 
   writeHtmlDocFooter(outStream);
 }
 
+/// `thumbExporter` may be null to render without thumbnails.
 void printHtmlUnique(
   in Entry[] entries,
   in OutputOptions options,
-  File outStream = stdout
+  File outStream = stdout,
+  HtmlThumbExporter thumbExporter = null
 ) {
   writeHtmlDocHeader(outStream, "listremo - Unique Entries");
 
@@ -114,7 +122,7 @@ void printHtmlUnique(
   if (entries.length == 0) {
     outStream.writeln(`  <p class="empty">No unique entries found.</p>`);
   } else {
-    renderEntryTrees(entries, options, outStream);
+    renderEntryTrees(entries, HtmlWriter(outStream, options, thumbExporter));
   }
 
   writeHtmlDocFooter(outStream);
@@ -166,6 +174,8 @@ private:
 struct HtmlWriter {
   File outStream;
   OutputOptions options;
+  /// Nullable when rendering without thumbnail support.
+  HtmlThumbExporter thumbExporter;
 }
 
 struct HtmlNodeMeta {
@@ -326,6 +336,11 @@ void renderDuplicateGroup(
   outStream.writeln(`  <details class="tree-dir dup-group" open>`);
   outStream.writeln(`    <summary class="dir-summary">`);
   outStream.writeln(`      <span class="chevron">&#9654;</span>`);
+  ExportedThumb thumb;
+  if (!g.isDir && writer.thumbExporter !is null &&
+      writer.thumbExporter.tryExport(g.sha256, thumb)) {
+    renderThumbnail(thumb, format("Group %d", groupNum), outStream);
+  }
   outStream.writefln(
     `      <span class="name">[%s] Group %d: ` ~
     `<span class="hash-text" title="%s">%s</span></span>`,
@@ -341,19 +356,15 @@ void renderDuplicateGroup(
   outStream.writeln(`      </span>`);
   outStream.writeln(`    </summary>`);
   outStream.writeln(`    <div class="dup-content">`);
-  renderEntryTrees(g.entries, writer.options, outStream);
+  renderEntryTrees(g.entries, writer);
   outStream.writeln(`    </div>`);
   outStream.writeln(`  </details>`);
 }
 
-void renderEntryTrees(
-  in Entry[] entries,
-  in OutputOptions options,
-  File outStream
-) {
+void renderEntryTrees(in Entry[] entries, HtmlWriter writer) {
   HtmlTreeRoot[] trees = buildHtmlTree(entries);
   foreach (ref const tree; trees) {
-    renderTreeRoot(tree, options, outStream);
+    renderTreeRoot(tree, writer);
   }
 }
 
@@ -414,30 +425,18 @@ void insertEntry(HtmlDirNode rootNode, in Entry e) {
   }
 }
 
-void renderTreeRoot(
-  in HtmlTreeRoot tree,
-  in OutputOptions options,
-  File outStream
-) {
-  outStream.writeln(`  <div class="root-tree">`);
+void renderTreeRoot(in HtmlTreeRoot tree, HtmlWriter writer) {
+  writer.outStream.writeln(`  <div class="root-tree">`);
   const string labelHtml =
     "<strong>" ~ escapeHtml(tree.rootName) ~ ":/</strong>";
-  renderDirDetails(
-    tree.rootNode, labelHtml, HtmlWriter(outStream, options)
-  );
-  outStream.writeln(`  </div>`);
+  renderDirDetails(tree.rootNode, labelHtml, writer);
+  writer.outStream.writeln(`  </div>`);
 }
 
-void renderDirectoryNode(
-  in HtmlDirNode node,
-  in OutputOptions options,
-  File outStream
-) {
-  outStream.writeln(`        <li class="tree-node">`);
-  renderDirDetails(
-    node, escapeHtml(node.name), HtmlWriter(outStream, options)
-  );
-  outStream.writeln(`        </li>`);
+void renderDirectoryNode(in HtmlDirNode node, HtmlWriter writer) {
+  writer.outStream.writeln(`        <li class="tree-node">`);
+  renderDirDetails(node, escapeHtml(node.name), writer);
+  writer.outStream.writeln(`        </li>`);
 }
 
 void renderDirDetails(
@@ -456,34 +455,61 @@ void renderDirDetails(
   outStream.writeln(`      <ul class="tree-children">`);
 
   foreach (d; node.dirs) {
-    renderDirectoryNode(d, writer.options, outStream);
+    renderDirectoryNode(d, writer);
   }
   foreach (ref const f; node.files) {
-    renderFileLeaf(f, writer.options, outStream);
+    renderFileLeaf(f, writer);
   }
 
   outStream.writeln(`      </ul>`);
   outStream.writeln(`    </details>`);
 }
 
-void renderFileLeaf(
-  in HtmlFileLeaf leaf,
-  in OutputOptions options,
-  File outStream
-) {
+void renderFileLeaf(in HtmlFileLeaf leaf, HtmlWriter writer) {
+  File outStream = writer.outStream;
   outStream.writeln(`        <li class="tree-leaf">`);
   outStream.writeln(`          <div class="tree-file">`);
   outStream.writeln(`            <span class="spacer"></span>`);
-  outStream.writeln(`            <span class="icon">&#128196;</span>`);
+  ExportedThumb thumb;
+  if (leaf.meta.hasMeta && writer.thumbExporter !is null &&
+      writer.thumbExporter.tryExport(leaf.meta.sha256, thumb)) {
+    renderThumbnail(thumb, leaf.name, outStream);
+  } else {
+    outStream.writeln(`            <span class="icon">&#128196;</span>`);
+  }
   outStream.writefln(
     `            <span class="name">%s</span>`,
     escapeHtml(leaf.name)
   );
 
-  renderNodeMeta(leaf.meta, options, outStream);
+  renderNodeMeta(leaf.meta, writer.options, outStream);
 
   outStream.writeln(`          </div>`);
   outStream.writeln(`        </li>`);
+}
+
+void renderThumbnail(
+  in ExportedThumb thumb,
+  string altText,
+  File outStream
+) {
+  const string escHref = escapeHtml(thumb.href);
+  const string escAlt = escapeHtml(altText);
+  if (thumb.width > 0 && thumb.height > 0) {
+    outStream.writefln(
+      `            <a class="thumb-link" href="%s" target="_blank" ` ~
+      `rel="noopener"><img class="thumb-img" src="%s" alt="%s" ` ~
+      `loading="lazy" width="%d" height="%d"></a>`,
+      escHref, escHref, escAlt, thumb.width, thumb.height
+    );
+  } else {
+    outStream.writefln(
+      `            <a class="thumb-link" href="%s" target="_blank" ` ~
+      `rel="noopener"><img class="thumb-img" src="%s" alt="%s" ` ~
+      `loading="lazy"></a>`,
+      escHref, escHref, escAlt
+    );
+  }
 }
 
 void renderNodeMeta(
@@ -653,4 +679,67 @@ unittest {
   const string escapedInvalid = escapeHtml(invalidBytes);
   assert(escapedInvalid == cast(string) [cast(char) 0xFF] ~ "&lt;" ~
     cast(string) [cast(char) 0xFE] ~ "&amp;" ~ cast(string) [cast(char) 0x80]);
+
+  // Test thumbnail rendering in entries and duplicates
+  import d2sqlite3 : Database;
+  import orglistremo.internal.testutil : TempDir;
+  import orglistremo.output.options : OutputThumbOptions;
+  import orglistremo.thumb.db.connection : openThumbsDatabaseChecked;
+  import orglistremo.thumb.db.repo : ThumbRepository;
+  import orglistremo.thumb.model : StorageKind, ThumbFormat, ThumbRecord;
+
+  TempDir tmp = TempDir("html_thumbs");
+  const string tdbPath = tmp.subPath("thumbs.db");
+  const string htmlPath = tmp.subPath("report.html");
+  Database tdb = openThumbsDatabaseChecked(tdbPath).db;
+  ThumbRecord rec;
+  rec.sha256 = "a_hash";
+  rec.maxSize = 256;
+  rec.format = ThumbFormat.webp;
+  rec.width = 120;
+  rec.height = 80;
+  rec.byteSize = 2;
+  rec.quality = 80;
+  rec.storageKind = StorageKind.db;
+  rec.data = [1, 2];
+  rec.createdAt = 1;
+
+  ThumbRecord recZeroDim = rec;
+  recZeroDim.sha256 = "rf";
+  recZeroDim.format = ThumbFormat.jxl;
+  recZeroDim.width = 0;
+  recZeroDim.height = 0;
+  ThumbRepository(tdb).upsertBatch([rec, recZeroDim]);
+  tdb.close();
+
+  OutputThumbOptions tOpts;
+  tOpts.thumbsDbPath = tdbPath;
+  HtmlThumbExporter exp;
+  string errMsg;
+  assert(HtmlThumbExporter.open(tOpts, htmlPath, exp, errMsg));
+  scope (exit) {
+    exp.close();
+  }
+
+  const string withThumbs = captureOutput((File f) {
+    printHtmlEntries(entries, opts, f, exp);
+  });
+  assert(withThumbs.indexOf(`href="report_img/a_hash.webp"`) != -1);
+  assert(withThumbs.indexOf(`width="120" height="80"`) != -1);
+  assert(withThumbs.indexOf(`src="report_img/rf.jxl"`) != -1);
+  assert(withThumbs.indexOf(`width="0"`) == -1);
+  // b.txt has no thumbnail -> keeps document icon
+  assert(withThumbs.indexOf("&#128196;") != -1);
+
+  DuplicateGroup dgThumb;
+  dgThumb.sha256 = "a_hash";
+  dgThumb.size = 300;
+  dgThumb.isDir = false;
+  dgThumb.entries = [entries[2]];
+  const string dupThumbs = captureOutput((File f) {
+    printHtmlDuplicates([dgThumb], opts, f, exp);
+  });
+  assert(dupThumbs.indexOf(`alt="Group 1"`) != -1);
+  assert(dupThumbs.indexOf(`alt="a.txt"`) != -1);
+  assert(exp.exportedCount() == 2);
 }

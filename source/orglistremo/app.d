@@ -13,11 +13,13 @@ import orglistremo.cli.query_cmd :
 import orglistremo.cli.root_cmd : handleRootCommand;
 import orglistremo.cli.sync_cmd : handleSyncCommand;
 import orglistremo.cli.usage : printUsage;
-import orglistremo.config : resolveDbPath;
+import orglistremo.config : resolveDbPath, resolveThumbsDataDir;
 import orglistremo.db.connection : DbOpenResult, openDatabaseChecked;
 import orglistremo.db.schema_version : schemaVersion;
 import orglistremo.output.console : shouldColorize;
 import orglistremo.output.options : ColorMode, OutputFormat, OutputOptions;
+import orglistremo.thumb.db.connection : openThumbsDatabaseReadOnly;
+import orglistremo.thumb.model : parseSizeToken, parseThumbFormat;
 import std.getopt : config, getopt;
 import std.stdio : stderr, writefln, writeln;
 
@@ -60,6 +62,13 @@ int runApp(string[] args) {
     return 1;
   }
 
+  if (opts.thumbs.thumbsDbPath.length > 0 &&
+      !verifyThumbsDbReadable(
+        opts.thumbs.thumbsDbPath, opts.thumbs.busyTimeoutMs
+      )) {
+    return 1;
+  }
+
   DbContext ctx;
   if (!openAppDatabase(globals, ctx)) {
     return 1;
@@ -68,7 +77,12 @@ int runApp(string[] args) {
     ctx.db.close();
   }
 
-  return dispatchCommand(ctx, args[1 .. $], opts);
+  try {
+    return dispatchCommand(ctx, args[1 .. $], opts);
+  } catch (Exception e) {
+    stderr.writefln("Error: %s", e.msg);
+    return 1;
+  }
 }
 
 int dispatchCommand(
@@ -115,6 +129,11 @@ struct CliGlobalOptions {
   string formatStr = "console";
   bool csvFlag;
   bool htmlFlag;
+  string outputPath;
+  string thumbsDb;
+  string thumbsDataDir;
+  string thumbSizeStr;
+  string thumbFormatStr;
   string colorStr = "auto";
   bool fullHash;
   bool showHelp;
@@ -168,6 +187,15 @@ bool parseGlobalOptions(ref string[] args, out CliGlobalOptions globals) {
       "format", "Output format (console, csv, html)", &globals.formatStr,
       "csv", "Shortcut for --format csv", &globals.csvFlag,
       "html", "Shortcut for --format html", &globals.htmlFlag,
+      "output|o", "Write formatted output to file", &globals.outputPath,
+      "thumbs-db", "Path to thumbnails SQLite DB (HTML only)",
+      &globals.thumbsDb,
+      "thumb-size", "Thumbnail size filter (preset or pixels)",
+      &globals.thumbSizeStr,
+      "thumb-format", "Thumbnail format filter (webp, jpeg, png, jxl)",
+      &globals.thumbFormatStr,
+      "thumbs-data-dir", "Directory for external thumbnails",
+      &globals.thumbsDataDir,
       "color", "Color mode (auto, always, never)", &globals.colorStr,
       "full-hash", "Display full 64-char SHA256 in console", &globals.fullHash,
       "busy-timeout", "SQLite busy timeout in ms (default 60000)",
@@ -229,8 +257,86 @@ bool buildOutputOptions(
   }
 
   opts.styler.enabled = (opts.format == OutputFormat.console)
+    && (opts.outputPath.length == 0)
     && shouldColorize(colorMode);
   opts.fullHash = globals.fullHash;
+  opts.outputPath = globals.outputPath;
+  return populateThumbOptions(globals, opts);
+}
+
+bool populateThumbOptions(
+  in CliGlobalOptions globals,
+  ref OutputOptions opts
+) {
+  const bool hasThumbsDb = globals.thumbsDb.length > 0;
+  if (!hasThumbsDb) {
+    if (globals.thumbSizeStr.length > 0) {
+      stderr.writeln("Error: --thumb-size requires --thumbs-db.");
+      return false;
+    }
+    if (globals.thumbFormatStr.length > 0) {
+      stderr.writeln("Error: --thumb-format requires --thumbs-db.");
+      return false;
+    }
+    if (globals.thumbsDataDir.length > 0) {
+      stderr.writeln("Error: --thumbs-data-dir requires --thumbs-db.");
+      return false;
+    }
+    return true;
+  }
+
+  if (opts.format != OutputFormat.html) {
+    stderr.writeln(
+      "Error: --thumbs-db is only supported with HTML output " ~
+      "(--html or --format html)."
+    );
+    return false;
+  }
+  if (globals.outputPath.length == 0) {
+    stderr.writeln(
+      "Error: --thumbs-db requires -o / --output <path> for HTML output."
+    );
+    return false;
+  }
+
+  opts.thumbs.thumbsDbPath = globals.thumbsDb;
+  opts.thumbs.dataDir = resolveThumbsDataDir(
+    globals.thumbsDb, globals.thumbsDataDir
+  );
+  opts.thumbs.busyTimeoutMs = globals.busyTimeoutMs;
+
+  if (globals.thumbSizeStr.length > 0) {
+    if (!parseSizeToken(globals.thumbSizeStr, opts.thumbs.size)) {
+      stderr.writefln(
+        "Error: Invalid --thumb-size '%s'.", globals.thumbSizeStr
+      );
+      return false;
+    }
+    opts.thumbs.hasSize = true;
+  }
+  if (globals.thumbFormatStr.length > 0) {
+    if (!parseThumbFormat(globals.thumbFormatStr, opts.thumbs.format)) {
+      stderr.writefln(
+        "Error: Invalid --thumb-format '%s'.", globals.thumbFormatStr
+      );
+      return false;
+    }
+    opts.thumbs.hasFormat = true;
+  }
+  return true;
+}
+
+bool verifyThumbsDbReadable(string thumbsDbPath, uint busyTimeoutMs) {
+  Database tdb;
+  int dbVer;
+  string errMsg;
+  if (!openThumbsDatabaseReadOnly(
+    thumbsDbPath, busyTimeoutMs, tdb, dbVer, errMsg
+  )) {
+    stderr.writefln("Error: %s", errMsg);
+    return false;
+  }
+  tdb.close();
   return true;
 }
 
@@ -621,4 +727,137 @@ unittest {
   // 7. Test ignore and ignore-delete commands
   assert(dispatchCommand(ctx, ["ignore", "alpha%"], opts) == 0);
   assert(dispatchCommand(ctx, ["ignore-delete", "alpha%"], opts) == 0);
+}
+
+unittest {
+  import orglistremo.db.connection : openDatabase;
+  import orglistremo.db.repo : EntryRepository, RootRepository;
+  import orglistremo.internal.testutil : TempDir;
+  import orglistremo.model : Entry, EntryParams, makeEntry;
+  import orglistremo.thumb.db.connection : openThumbsDatabaseChecked;
+  import orglistremo.thumb.db.repo : ThumbRepository;
+  import orglistremo.thumb.model : StorageKind, ThumbFormat, ThumbRecord;
+  import orglistremo.thumb.storage :
+    buildThumbRelPath, resolveExternalPath, writeFileAtomic;
+  import std.algorithm.searching : canFind;
+  import std.file : exists, mkdirRecurse, readText, write;
+  import std.path : buildPath;
+
+  // Validate thumbnail option combinations
+  CliGlobalOptions g;
+  OutputOptions o;
+  g.thumbSizeStr = "128";
+  assert(!buildOutputOptions(g, o));
+  g = CliGlobalOptions.init;
+  g.thumbFormatStr = "webp";
+  assert(!buildOutputOptions(g, o));
+  g = CliGlobalOptions.init;
+  g.thumbsDataDir = "/tmp/d";
+  assert(!buildOutputOptions(g, o));
+  g = CliGlobalOptions.init;
+  g.thumbsDb = "/tmp/t.db";
+  assert(!buildOutputOptions(g, o)); // not html
+  g.htmlFlag = true;
+  assert(!buildOutputOptions(g, o)); // missing -o
+  g.outputPath = "/tmp/out.html";
+  assert(buildOutputOptions(g, o));
+  assert(!o.thumbs.hasSize && !o.thumbs.hasFormat);
+  g.thumbSizeStr = "bogus";
+  assert(!buildOutputOptions(g, o));
+  g.thumbSizeStr = "normal";
+  g.thumbFormatStr = "gif";
+  assert(!buildOutputOptions(g, o));
+  g.thumbFormatStr = "jpg";
+  assert(buildOutputOptions(g, o));
+  assert(o.thumbs.hasSize && o.thumbs.size == 128);
+  assert(o.thumbs.hasFormat && o.thumbs.format == ThumbFormat.jpeg);
+
+  // End-to-end HTML thumbnail report test
+  TempDir tmp = TempDir("app_html_thumbs");
+  const string rootDir = tmp.subPath("photos");
+  mkdirRecurse(rootDir);
+  const string catDbPath = tmp.subPath("catalog.db");
+  const string thumbsDbPath = tmp.subPath("thumbs.db");
+  const string dataDir = tmp.subPath("thumbs_data");
+  const string sha1 =
+    "1111111111111111111111111111111111111111111111111111111111111111";
+  const string sha2 =
+    "2222222222222222222222222222222222222222222222222222222222222222";
+
+  Database cdb = openDatabase(catDbPath);
+  const long rid = RootRepository(cdb).addRoot("photos", rootDir);
+  Entry e1 = makeEntry(
+    EntryParams(0, rid, "photos", "a.jpg", false, 10, 1, sha1)
+  );
+  Entry e2 = makeEntry(
+    EntryParams(0, rid, "photos", "b.jpg", false, 10, 2, sha1)
+  );
+  Entry e3 = makeEntry(
+    EntryParams(0, rid, "photos", "c.png", false, 20, 3, sha2)
+  );
+  EntryRepository(cdb).saveSyncEntries(rid, [e1, e2, e3], 1);
+  cdb.close();
+
+  const string extRel = buildThumbRelPath(sha2, 512, ThumbFormat.jpeg);
+  writeFileAtomic(resolveExternalPath(dataDir, extRel), [9, 8, 7]);
+  Database tdb = openThumbsDatabaseChecked(thumbsDbPath).db;
+  ThumbRecord r1 = ThumbRecord(
+    sha1, 256, ThumbFormat.webp, 256, 200, 3, 80,
+    StorageKind.db, null, [1, 2, 3], 1
+  );
+  ThumbRecord r2 = ThumbRecord(
+    sha2, 512, ThumbFormat.jpeg, 512, 300, 3, 80,
+    StorageKind.dir, extRel, null, 1
+  );
+  ThumbRepository(tdb).upsertBatch([r1, r2]);
+  tdb.close();
+
+  // Missing thumbs.db fails fast without overwriting existing report file
+  const string reportPath = tmp.subPath("report.html");
+  write(reportPath, "keep-me");
+  assert(runApp([
+    "listremo", "--db", catDbPath, "--html", "-o", reportPath,
+    "--thumbs-db", tmp.subPath("nope.db"), "list", "photos"
+  ]) == 1);
+  assert(readText(reportPath) == "keep-me");
+
+  // list with best-available thumbnails (inline + external)
+  assert(runApp([
+    "listremo", "--db", catDbPath, "--html", "-o", reportPath,
+    "--thumbs-db", thumbsDbPath, "list", "photos"
+  ]) == 0);
+  const string imgDir = tmp.subPath("report_img");
+  assert(exists(buildPath(imgDir, sha1 ~ ".webp")));
+  assert(exists(buildPath(imgDir, sha2 ~ ".jpg")));
+  const string listHtml = readText(reportPath);
+  assert(listHtml.canFind("report_img/" ~ sha1 ~ ".webp"));
+  assert(listHtml.canFind("report_img/" ~ sha2 ~ ".jpg"));
+
+  // duplicates with strict --thumb-format webp exports only sha1
+  const string dupPath = tmp.subPath("dups.html");
+  assert(runApp([
+    "listremo", "--db", catDbPath, "--html", "-o", dupPath,
+    "--thumbs-db", thumbsDbPath, "--thumb-format", "webp", "duplicates"
+  ]) == 0);
+  const string dupImgDir = tmp.subPath("dups_img");
+  assert(exists(buildPath(dupImgDir, sha1 ~ ".webp")));
+  assert(!exists(buildPath(dupImgDir, sha2 ~ ".jpg")));
+  assert(readText(dupPath).canFind(`alt="Group 1"`));
+
+  // unique with --thumb-size 512 exports sha2
+  const string uniqPath = tmp.subPath("uniq.html");
+  assert(runApp([
+    "listremo", "--db", catDbPath, "--html", "-o", uniqPath,
+    "--thumbs-db", thumbsDbPath, "--thumb-size", "512", "unique"
+  ]) == 0);
+  assert(exists(buildPath(tmp.subPath("uniq_img"), sha2 ~ ".jpg")));
+
+  // root list does not create _img directory
+  const string rootsPath = tmp.subPath("roots.html");
+  assert(runApp([
+    "listremo", "--db", catDbPath, "--html", "-o", rootsPath,
+    "--thumbs-db", thumbsDbPath, "root", "list"
+  ]) == 0);
+  assert(exists(rootsPath));
+  assert(!exists(tmp.subPath("roots_img")));
 }

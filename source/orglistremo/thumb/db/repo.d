@@ -3,9 +3,49 @@ module orglistremo.thumb.db.repo;
 import d2sqlite3 : Database, PeekMode, ResultRange, Row, Statement;
 import orglistremo.db.transaction : withTransaction;
 import orglistremo.thumb.model :
-  parseStorageKind, parseThumbFormat, StorageKind, ThumbExisting, ThumbFormat,
-  ThumbKey, ThumbRecord, ThumbStats, ThumbStatsRow;
+  defaultThumbSize, parseStorageKind, parseThumbFormat, StorageKind,
+  ThumbExisting, ThumbFormat, ThumbKey, ThumbRecord, ThumbStats, ThumbStatsRow;
 import std.array : Appender;
+
+struct ThumbQuery {
+  string sha256;
+  uint maxSize;
+  bool hasSize;
+  ThumbFormat format;
+  bool hasFormat;
+}
+
+struct ThumbVariant {
+  uint maxSize;
+  ThumbFormat format;
+}
+
+int thumbFormatRank(ThumbFormat fmt) @safe pure nothrow @nogc {
+  final switch (fmt) {
+    case ThumbFormat.webp:
+      return 0;
+    case ThumbFormat.jpeg:
+      return 1;
+    case ThumbFormat.png:
+      return 2;
+    case ThumbFormat.jxl:
+      return 3;
+  }
+}
+
+ThumbVariant pickBestThumbVariant(
+  in ThumbVariant[] variants,
+  uint targetSize = defaultThumbSize
+) @safe pure nothrow @nogc {
+  assert(variants.length > 0, "variants cannot be empty");
+  ThumbVariant best = variants[0];
+  foreach (ref const ThumbVariant cand; variants[1 .. $]) {
+    if (isBetterVariant(cand, best, targetSize)) {
+      best = cand;
+    }
+  }
+  return best;
+}
 
 struct ThumbRepository {
   this(ref Database db) {
@@ -44,6 +84,45 @@ struct ThumbRepository {
     }
     record.createdAt = row.peek!long(10);
     return true;
+  }
+
+  bool[string] loadMatchingHashes(in ThumbQuery filter) {
+    bool[string] hashes;
+    string sql = "SELECT DISTINCT sha256 FROM thumbnails WHERE 1 = 1";
+    if (filter.hasSize) {
+      sql ~= " AND max_size = ?";
+    }
+    if (filter.hasFormat) {
+      sql ~= " AND format = ?";
+    }
+    sql ~= ";";
+    Statement stmt = db.prepare(sql);
+    int bindIdx = 1;
+    if (filter.hasSize) {
+      stmt.bind(bindIdx++, cast(long) filter.maxSize);
+    }
+    if (filter.hasFormat) {
+      stmt.bind(bindIdx++, cast(string) filter.format);
+    }
+    foreach (Row row; stmt.execute()) {
+      hashes[row.peek!string(0)] = true;
+    }
+    return hashes;
+  }
+
+  bool findBestThumbnail(in ThumbQuery query, out ThumbRecord record) {
+    if (query.hasSize && query.hasFormat) {
+      const ThumbKey key = ThumbKey(query.sha256, query.maxSize, query.format);
+      return getThumbnail(key, record);
+    }
+    const ThumbVariant[] variants = listVariants(query);
+    if (variants.length == 0) {
+      return false;
+    }
+    const uint target = query.hasSize ? query.maxSize : defaultThumbSize;
+    const ThumbVariant best = pickBestThumbVariant(variants, target);
+    const ThumbKey key = ThumbKey(query.sha256, best.maxSize, best.format);
+    return getThumbnail(key, record);
   }
 
   ThumbExisting[ThumbKey] loadAllExisting() {
@@ -188,7 +267,58 @@ struct ThumbRepository {
   }
 
 private:
+  ThumbVariant[] listVariants(in ThumbQuery query) {
+    Appender!(ThumbVariant[]) buf;
+    string sql = "SELECT max_size, format FROM thumbnails WHERE sha256 = ?";
+    if (query.hasSize) {
+      sql ~= " AND max_size = ?";
+    }
+    if (query.hasFormat) {
+      sql ~= " AND format = ?";
+    }
+    sql ~= ";";
+    Statement stmt = db.prepare(sql);
+    int bindIdx = 1;
+    stmt.bind(bindIdx++, query.sha256);
+    if (query.hasSize) {
+      stmt.bind(bindIdx++, cast(long) query.maxSize);
+    }
+    if (query.hasFormat) {
+      stmt.bind(bindIdx++, cast(string) query.format);
+    }
+    foreach (Row row; stmt.execute()) {
+      ThumbVariant v;
+      v.maxSize = cast(uint) row.peek!long(0);
+      if (parseThumbFormat(row.peek!(string, PeekMode.slice)(1), v.format)) {
+        buf.put(v);
+      }
+    }
+    return buf.data;
+  }
+
   Database db;
+}
+
+private:
+
+uint sizeDistance(uint a, uint b) @safe pure nothrow @nogc {
+  return a > b ? a - b : b - a;
+}
+
+bool isBetterVariant(
+  in ThumbVariant cand,
+  in ThumbVariant best,
+  uint targetSize
+) @safe pure nothrow @nogc {
+  const uint candDist = sizeDistance(cand.maxSize, targetSize);
+  const uint bestDist = sizeDistance(best.maxSize, targetSize);
+  if (candDist != bestDist) {
+    return candDist < bestDist;
+  }
+  if (cand.maxSize != best.maxSize) {
+    return cand.maxSize > best.maxSize;
+  }
+  return thumbFormatRank(cand.format) < thumbFormatRank(best.format);
 }
 
 unittest {
@@ -238,4 +368,56 @@ unittest {
 
   repo.deleteByKeys([k1]);
   assert(!repo.getThumbnail(k1, fetched));
+
+  // Test best-variant selection and filtered hash loading
+  const ThumbVariant[] vs = [
+    ThumbVariant(128, ThumbFormat.webp),
+    ThumbVariant(384, ThumbFormat.jpeg),
+    ThumbVariant(512, ThumbFormat.jxl)
+  ];
+  // 128 and 384 are equidistant from 256; tie breaks to larger (384)
+  assert(pickBestThumbVariant(vs, 256) == ThumbVariant(384, ThumbFormat.jpeg));
+  // Equal size prefers webp > jpeg > png > jxl
+  const ThumbVariant[] sameSize = [
+    ThumbVariant(256, ThumbFormat.jxl),
+    ThumbVariant(256, ThumbFormat.png),
+    ThumbVariant(256, ThumbFormat.jpeg),
+    ThumbVariant(256, ThumbFormat.webp)
+  ];
+  assert(
+    pickBestThumbVariant(sameSize, 256) == ThumbVariant(256, ThumbFormat.webp)
+  );
+  assert(
+    pickBestThumbVariant(sameSize[0 .. 3], 256) ==
+      ThumbVariant(256, ThumbFormat.jpeg)
+  );
+
+  ThumbRecord r3 = r1;
+  r3.sha256 = "cccc0000";
+  r3.maxSize = 128;
+  r3.format = ThumbFormat.jpeg;
+  ThumbRecord r4 = r3;
+  r4.maxSize = 256;
+  r4.format = ThumbFormat.png;
+  repo.upsertBatch([r3, r4]);
+
+  ThumbQuery q;
+  q.sha256 = "cccc0000";
+  assert(repo.findBestThumbnail(q, fetched));
+  assert(fetched.maxSize == 256 && fetched.format == ThumbFormat.png);
+
+  q.hasFormat = true;
+  q.format = ThumbFormat.jpeg;
+  assert(repo.findBestThumbnail(q, fetched));
+  assert(fetched.maxSize == 128 && fetched.format == ThumbFormat.jpeg);
+
+  const bool[string] allHashes = repo.loadMatchingHashes(ThumbQuery());
+  assert(("bbbb0000" in allHashes) !is null);
+  assert(("cccc0000" in allHashes) !is null);
+  ThumbQuery sizeFilter;
+  sizeFilter.hasSize = true;
+  sizeFilter.maxSize = 128;
+  const bool[string] h128 = repo.loadMatchingHashes(sizeFilter);
+  assert(("bbbb0000" in h128) is null);
+  assert(("cccc0000" in h128) !is null);
 }

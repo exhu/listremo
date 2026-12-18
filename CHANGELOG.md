@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.20.0
+
+- Added global `-o, --output <path>` option to `listremo` to write formatted
+  output directly to a file (with automatic parent directory creation).
+- Added optional thumbnail export for HTML reports (`list`, `duplicates`,
+  `unique`) via `--thumbs-db <path>`, `--thumb-size <size>`,
+  `--thumb-format <fmt>`, and `--thumbs-data-dir <path>` (requires `--html`
+  and `-o`/`--output`).
+- Opens `thumbs.db` read-only (failing fast before modifying the output file),
+  supports both inline SQLite BLOBs and external `thumbs_data/` files, picks
+  the best available variant (preferring 256px and `webp`) when size or format
+  is omitted, and exports deduplicated `<sha256>.<ext>` images lazily into
+  `<output-without-ext>_img/`.
+- Renders inline clickable thumbnail previews in HTML file rows and duplicate
+  group headers, falling back to the standard file icon when unavailable.
+
 ## 0.19.2
 
 - Added `--paths` option to `listremo-thumb status` to append a
