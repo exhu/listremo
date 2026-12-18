@@ -1,16 +1,18 @@
 module orglistremo.db.repo;
 
-import d2sqlite3 : Database, ResultRange, Row, SqliteType, Statement;
+import d2sqlite3 : Database, PeekMode, ResultRange, Row, Statement;
 import orglistremo.db.internal.schema : columnExists, tableExists;
 import orglistremo.db.internal.sql :
   bindNullable, bindSubpath, buildEntrySortSql, buildSubpathSql,
   buildTypeFilterSql, entrySelectSql, NullableValue, SubpathQuery;
 import orglistremo.db.transaction : withTransaction;
 import orglistremo.model :
-  DuplicateGroup, emptyHash, Entry, EntryType, groupDuplicates, Root,
-  RootSummary, SortField, TargetSpec;
+  deriveEntryPath, DuplicateGroup, emptyHash, Entry, EntryType,
+  groupDuplicates, Root, RootSummary, SortField, TargetSpec;
 import orglistremo.pattern : userPatternToLike;
+import std.array : Appender;
 import std.datetime.systime : Clock;
+import std.typecons : Nullable;
 
 package(orglistremo):
 
@@ -226,7 +228,7 @@ struct RootRepository {
     if (pattern.length > 0) {
       stmt.bind(1, userPatternToLike(pattern));
     }
-    RootSummary[] summaries;
+    Appender!(RootSummary[]) summaries;
     ResultRange results = stmt.execute();
     foreach (Row row; results) {
       RootSummary summary;
@@ -234,9 +236,9 @@ struct RootRepository {
       summary.fileCount = row.peek!ulong(6);
       summary.dirCount = row.peek!ulong(7);
       summary.totalSize = row.peek!ulong(8);
-      summaries ~= summary;
+      summaries.put(summary);
     }
-    return summaries;
+    return summaries.data;
   }
 
   string[] listIgnorePatterns(long rootId) {
@@ -249,12 +251,12 @@ struct RootRepository {
       ORDER BY id ASC;
     `);
     stmt.bind(1, rootId);
-    string[] patterns;
+    Appender!(string[]) patterns;
     ResultRange results = stmt.execute();
     foreach (Row row; results) {
-      patterns ~= row.peek!string(0);
+      patterns.put(copyText(row, 0));
     }
-    return patterns;
+    return patterns.data;
   }
 
   string[] addIgnorePatterns(long rootId, in string[] patterns) {
@@ -322,12 +324,12 @@ private:
     if (bind !is null) {
       bind(stmt);
     }
-    Root[] roots;
+    Appender!(Root[]) roots;
     ResultRange results = stmt.execute();
     foreach (Row row; results) {
-      roots ~= readRootRow(row);
+      roots.put(readRootRow(row));
     }
-    return roots;
+    return roots.data;
   }
 
   bool hasFreeSpaceColumn() {
@@ -349,22 +351,18 @@ private:
   static Root readRootRow(Row row) {
     Root r;
     r.id = row.peek!long(0);
-    r.name = row.peek!string(1);
-    r.path = row.peek!string(2);
+    r.name = copyText(row, 1);
+    r.path = copyText(row, 2);
     r.createdAt = row.peek!long(3);
-    if (row[4].type != SqliteType.NULL) {
-      r.lastSync = row[4].as!long;
+    const Nullable!long syncOpt = row.peek!(Nullable!long)(4);
+    if (!syncOpt.isNull) {
+      r.lastSync = syncOpt.get;
       r.hasLastSync = true;
-    } else {
-      r.lastSync = 0;
-      r.hasLastSync = false;
     }
-    if (row[5].type != SqliteType.NULL) {
-      r.freeSpace = row[5].as!ulong;
+    const Nullable!ulong freeOpt = row.peek!(Nullable!ulong)(5);
+    if (!freeOpt.isNull) {
+      r.freeSpace = freeOpt.get;
       r.hasFreeSpace = true;
-    } else {
-      r.freeSpace = 0;
-      r.hasFreeSpace = false;
     }
     return r;
   }
@@ -389,10 +387,10 @@ struct EntryRepository {
     stmt.bind(1, rootId);
     ResultRange results = stmt.execute();
     foreach (Row row; results) {
-      const relPath = row.peek!string(0);
-      const size = row.peek!ulong(1);
-      const mtime = row.peek!long(2);
-      const sha256 = row.peek!string(3);
+      const string relPath = copyText(row, 0);
+      const ulong size = row.peek!ulong(1);
+      const long mtime = row.peek!long(2);
+      const string sha256 = copyHash(row, 3);
       cache[relPath] = CachedFileEntry(size, mtime, sha256);
     }
     return cache;
@@ -408,8 +406,8 @@ struct EntryRepository {
     stmt.bind(1, rootId);
     ResultRange results = stmt.execute();
     foreach (Row row; results) {
-      const relPath = row.peek!string(0);
-      const mtime = row.peek!long(1);
+      const string relPath = copyText(row, 0);
+      const long mtime = row.peek!long(1);
       dirMtimes[relPath] = mtime;
     }
     return dirMtimes;
@@ -436,7 +434,7 @@ struct EntryRepository {
     stmt.bind(1, rootId);
     ResultRange results = stmt.execute();
     foreach (Row row; results) {
-      paths[row.peek!string(0)] = true;
+      paths[copyText(row, 0)] = true;
     }
     return paths;
   }
@@ -466,6 +464,9 @@ struct EntryRepository {
   }
 
   void ensureStagingTable() {
+    if (stagingTableReady) {
+      return;
+    }
     db.execute(`
       CREATE TEMP TABLE IF NOT EXISTS sync_staged_entries (
         root_id     INTEGER NOT NULL,
@@ -479,6 +480,7 @@ struct EntryRepository {
         PRIMARY KEY(root_id, rel_path)
       );
     `);
+    stagingTableReady = true;
   }
 
   void stageEntriesBatch(long rootId, in Entry[] batch) {
@@ -486,19 +488,21 @@ struct EntryRepository {
       return;
     }
     ensureStagingTable();
-    Statement stmt = db.prepare(`
-      INSERT INTO temp.sync_staged_entries (
-        root_id, rel_path, parent_path, name, is_dir, size, mtime, sha256
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(root_id, rel_path) DO UPDATE SET
-        parent_path = excluded.parent_path,
-        name = excluded.name,
-        is_dir = excluded.is_dir,
-        size = excluded.size,
-        mtime = excluded.mtime,
-        sha256 = excluded.sha256;
-    `);
-    bindAndExecuteEntryBatch(stmt, rootId, batch);
+    withTransaction(db, {
+      Statement stmt = db.prepare(`
+        INSERT INTO temp.sync_staged_entries (
+          root_id, rel_path, parent_path, name, is_dir, size, mtime, sha256
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(root_id, rel_path) DO UPDATE SET
+          parent_path = excluded.parent_path,
+          name = excluded.name,
+          is_dir = excluded.is_dir,
+          size = excluded.size,
+          mtime = excluded.mtime,
+          sha256 = excluded.sha256;
+      `);
+      bindAndExecuteEntryBatch(stmt, rootId, batch);
+    });
   }
 
   void clearStagedEntries(long rootId) {
@@ -538,6 +542,31 @@ struct EntryRepository {
       SyncSaveParams(rootId, syncTimestamp),
       allEntries
     );
+  }
+
+  void forEachEntryBatchByRootId(
+    long rootId,
+    size_t batchSize,
+    scope void delegate(in Entry[] batch) onBatch
+  ) {
+    const size_t limit = batchSize > 0 ? batchSize : 1000;
+    Statement stmt = db.prepare(entrySelectSql ~ " WHERE e.root_id = ?;");
+    stmt.bind(1, rootId);
+
+    Appender!(Entry[]) buf;
+    buf.reserve(limit);
+    string[long] rootNames;
+    ResultRange results = stmt.execute();
+    foreach (Row row; results) {
+      buf.put(readEntryRow(row, rootNames));
+      if (buf.data.length >= limit) {
+        onBatch(buf.data);
+        buf.clear();
+      }
+    }
+    if (buf.data.length > 0) {
+      onBatch(buf.data);
+    }
   }
 
   Entry[] listEntriesByRootId(
@@ -602,12 +631,14 @@ private:
     Statement delStmt = db.prepare(`
       DELETE FROM entries
       WHERE root_id = ?
-        AND rel_path NOT IN (
-          SELECT rel_path FROM temp.sync_staged_entries WHERE root_id = ?
+        AND NOT EXISTS (
+          SELECT 1
+          FROM temp.sync_staged_entries s
+          WHERE s.root_id = entries.root_id
+            AND s.rel_path = entries.rel_path
         );
     `);
     delStmt.bind(1, rootId);
-    delStmt.bind(2, rootId);
     delStmt.execute();
   }
 
@@ -725,7 +756,7 @@ private:
         "GROUP BY is_dir, sha256 " ~
         "HAVING " ~ havingClause ~
       ") " ~
-      "ORDER BY size DESC, is_dir, sha256, name, rel_path ASC";
+      "ORDER BY size DESC, is_dir, sha256, root_name, rel_path ASC";
 
     Statement stmt = db.prepare(sql);
     int idx = 1;
@@ -822,28 +853,55 @@ private:
   }
 
   static Entry[] readEntries(ref Statement stmt) {
-    Entry[] entries;
+    Appender!(Entry[]) entries;
+    string[long] rootNames;
     ResultRange results = stmt.execute();
     foreach (Row row; results) {
-      Entry e;
-      e.id = row.peek!long(0);
-      e.rootId = row.peek!long(1);
-      e.rootName = row.peek!string(2);
-      e.relPath = row.peek!string(3);
-      if (row[4].type != SqliteType.NULL) {
-        e.parentPath = row.peek!string(4);
-      }
-      e.name = row.peek!string(5);
-      e.isDir = row.peek!int(6) == 1;
-      e.size = row.peek!ulong(7);
-      e.mtime = row.peek!long(8);
-      e.sha256 = row.peek!string(9);
-      entries ~= e;
+      entries.put(readEntryRow(row, rootNames));
     }
-    return entries;
+    return entries.data;
+  }
+
+  static Entry readEntryRow(Row row, ref string[long] rootNames) {
+    Entry e;
+    e.id = row.peek!long(0);
+    e.rootId = row.peek!long(1);
+    const string* cachedRoot = e.rootId in rootNames;
+    if (cachedRoot !is null) {
+      e.rootName = *cachedRoot;
+    } else {
+      e.rootName = copyText(row, 2);
+      rootNames[e.rootId] = e.rootName;
+    }
+    e.relPath = copyText(row, 3);
+    deriveEntryPath(e.relPath, e.parentPath, e.name);
+    e.isDir = row.peek!int(4) == 1;
+    e.size = row.peek!ulong(5);
+    e.mtime = row.peek!long(6);
+    e.sha256 = copyHash(row, 7);
+    return e;
   }
 
   Database db;
+  bool stagingTableReady = false;
+}
+
+private:
+
+string copyText(Row row, size_t index) {
+  const string slice = row.peek!(string, PeekMode.slice)(index);
+  if (slice is null) {
+    return null;
+  }
+  return slice.length > 0 ? slice.idup : "";
+}
+
+string copyHash(Row row, size_t index) {
+  const string slice = row.peek!(string, PeekMode.slice)(index);
+  if (slice == emptyHash) {
+    return emptyHash;
+  }
+  return slice.length > 0 ? slice.idup : "";
 }
 
 unittest {
@@ -1288,4 +1346,18 @@ unittest {
   assert(removed1 == ["*~", "#*#", "build/*"]);
   assert(rootRepo.listIgnorePatterns(r1).length == 0);
   assert(rootRepo.clearIgnorePatterns(r1).length == 0);
+
+  // Test streaming forEachEntryBatchByRootId & string interning
+  size_t batchCalls = 0;
+  size_t streamedTotal = 0;
+  entryRepo.forEachEntryBatchByRootId(r1, 2, (in Entry[] batch) {
+    batchCalls++;
+    streamedTotal += batch.length;
+  });
+  assert(batchCalls >= 3);
+  assert(streamedTotal == entryRepo.listEntriesByRootId(r1).length);
+
+  const Entry[] interned = entryRepo.listEntriesByRootId(r1);
+  assert(interned.length >= 2);
+  assert(interned[0].rootName.ptr is interned[1].rootName.ptr);
 }

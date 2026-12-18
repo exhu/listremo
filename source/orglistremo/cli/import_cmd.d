@@ -326,32 +326,22 @@ bool openSourceDatabase(
   return true;
 }
 
-void copyRootEntriesBatched(
-  ref EntryRepository dstEntryRepo,
-  long dstRootId,
-  in Entry[] srcEntries
-) {
-  dstEntryRepo.clearRootEntries(dstRootId);
-  for (size_t i = 0; i < srcEntries.length; i += importBatchSize) {
-    const size_t end = (i + importBatchSize < srcEntries.length)
-      ? (i + importBatchSize)
-      : srcEntries.length;
-    dstEntryRepo.upsertEntriesBatch(dstRootId, srcEntries[i .. end]);
-  }
+struct BatchCountState {
+  const(bool[string]) existingPaths;
+  size_t seenExisting;
 }
 
-void countNewEntries(
+void countBatchEntries(
   in Entry[] entries,
-  in bool[string] existingPaths,
+  ref BatchCountState state,
   ref ImportSummary summary
 ) {
-  size_t seenExisting = 0;
   foreach (ref const e; entries) {
     if (e.relPath == ".") {
       continue;
     }
-    if (e.relPath in existingPaths) {
-      seenExisting++;
+    if (e.relPath in state.existingPaths) {
+      state.seenExisting++;
       if (e.isDir) {
         summary.updatedDirs++;
       } else {
@@ -365,9 +355,6 @@ void countNewEntries(
       summary.addedFiles++;
     }
   }
-  if (existingPaths.length > seenExisting) {
-    summary.removedEntries += (existingPaths.length - seenExisting);
-  }
 }
 
 void importNewRoot(
@@ -378,11 +365,16 @@ void importNewRoot(
   const long newRootId = ctx.dstRootRepo.insertImportedRoot(srcRoot);
   const string[] srcIgnores = ctx.srcRootRepo.listIgnorePatterns(srcRoot.id);
   ctx.dstRootRepo.addIgnorePatterns(newRootId, srcIgnores);
-  const Entry[] srcEntries = ctx.srcEntryRepo.listEntriesByRootId(srcRoot.id);
-  copyRootEntriesBatched(ctx.dstEntryRepo, newRootId, srcEntries);
 
-  bool[string] emptyExisting;
-  countNewEntries(srcEntries, emptyExisting, summary);
+  BatchCountState countState;
+  ctx.srcEntryRepo.forEachEntryBatchByRootId(
+    srcRoot.id,
+    importBatchSize,
+    (in Entry[] batch) {
+      ctx.dstEntryRepo.upsertEntriesBatch(newRootId, batch);
+      countBatchEntries(batch, countState, summary);
+    }
+  );
   summary.importedRoots ~= srcRoot.name;
 }
 
@@ -410,14 +402,25 @@ void processExistingRoot(
     return;
   }
 
-  const existingPaths = ctx.dstEntryRepo.getEntryPathsSet(pair.dstRoot.id);
-  const Entry[] srcEntries = ctx.srcEntryRepo.listEntriesByRootId(
-    pair.srcRoot.id
+  BatchCountState countState = BatchCountState(
+    ctx.dstEntryRepo.getEntryPathsSet(pair.dstRoot.id),
+    0
   );
-
-  countNewEntries(srcEntries, existingPaths, summary);
   ctx.dstRootRepo.updateImportedRoot(pair.dstRoot.id, pair.srcRoot);
-  copyRootEntriesBatched(ctx.dstEntryRepo, pair.dstRoot.id, srcEntries);
+  ctx.dstEntryRepo.clearRootEntries(pair.dstRoot.id);
+
+  ctx.srcEntryRepo.forEachEntryBatchByRootId(
+    pair.srcRoot.id,
+    importBatchSize,
+    (in Entry[] batch) {
+      countBatchEntries(batch, countState, summary);
+      ctx.dstEntryRepo.upsertEntriesBatch(pair.dstRoot.id, batch);
+    }
+  );
+  if (countState.existingPaths.length > countState.seenExisting) {
+    summary.removedEntries +=
+      (countState.existingPaths.length - countState.seenExisting);
+  }
   summary.updatedRoots ~= pair.srcRoot.name;
 }
 

@@ -1,11 +1,12 @@
 module orglistremo.db.migration;
 
-import d2sqlite3 : Database, ResultRange, SqliteType, Statement;
+import d2sqlite3 : Database, ResultRange, Statement;
 import orglistremo.app_version : appVersion;
 import orglistremo.db.internal.schema : tableExists;
 import orglistremo.db.schema_version : schemaVersion;
 import orglistremo.db.transaction : withTransaction;
 import std.datetime.systime : Clock;
+import std.typecons : Nullable;
 
 package(orglistremo):
 
@@ -157,8 +158,11 @@ long resolveDbCreationDate(ref Database db, long fallbackNow) {
   if (tableExists(db, "roots")) {
     Statement minStmt = db.prepare("SELECT MIN(created_at) FROM roots;");
     ResultRange minRes = minStmt.execute();
-    if (!minRes.empty && minRes.front[0].type != SqliteType.NULL) {
-      return minRes.front[0].as!long;
+    if (!minRes.empty) {
+      const Nullable!long minCreated = minRes.front.peek!(Nullable!long)(0);
+      if (!minCreated.isNull) {
+        return minCreated.get;
+      }
     }
   }
 

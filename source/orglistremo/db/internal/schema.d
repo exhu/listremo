@@ -1,6 +1,6 @@
 module orglistremo.db.internal.schema;
 
-import d2sqlite3 : Database, ResultRange, Row, Statement;
+import d2sqlite3 : Database, PeekMode, ResultRange, Row, Statement;
 
 package(orglistremo):
 
@@ -27,7 +27,7 @@ bool columnExists(
   );
   ResultRange results = stmt.execute();
   foreach (Row row; results) {
-    if (row.peek!string(1) == columnName) {
+    if (row.peek!(string, PeekMode.slice)(1) == columnName) {
       return true;
     }
   }

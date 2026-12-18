@@ -10,8 +10,8 @@ package(orglistremo):
 
 enum entrySelectSql = `
   SELECT
-    e.id, e.root_id, r.name, e.rel_path, e.parent_path,
-    e.name, e.is_dir, e.size, e.mtime, e.sha256
+    e.id, e.root_id, r.name AS root_name, e.rel_path,
+    e.is_dir, e.size, e.mtime, e.sha256
   FROM entries e
   JOIN roots r ON r.id = e.root_id
 `;

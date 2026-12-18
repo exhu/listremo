@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.18.2
+
+- Reduced per-row GC allocations in `db/repo.d` by using `PeekMode.slice` with
+  single-copy helpers, interning `rootName` per `rootId` and `emptyHash`,
+  deriving `parentPath` and `name` via `deriveEntryPath`, replacing `row[i]`
+  null checks with `row.peek!(Nullable!T)`, and using `Appender` in query
+  readers and `groupDuplicates`.
+- Added single-target fast path in `cli/query_cmd.d` (`collectListEntries`) to
+  avoid allocating `seenIds` and copying entry arrays for single-target lists.
+- Wrapped `stageEntriesBatch` in a transaction, cached staging table creation,
+  and switched `deleteUnstagedEntries` to `NOT EXISTS`.
+- Added `EntryRepository.forEachEntryBatchByRootId` and streamed source entries
+  in batches during `import` instead of loading entire roots into memory.
+
 ## 0.18.1
 
 - Added `FileHasher` with a reusable chunk buffer in `sync/hasher.d`,

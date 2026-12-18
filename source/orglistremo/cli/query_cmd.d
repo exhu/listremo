@@ -243,27 +243,41 @@ Entry[] collectListEntries(
   in TargetSpec[] specs,
   in ListArgs listArgs
 ) {
+  if (specs.length == 0) {
+    return null;
+  }
+
   EntryRepository entryRepo = EntryRepository(db);
-  Entry[] allEntries;
+  if (specs.length == 1) {
+    const ListEntriesFilter filter = buildListFilter(specs[0], listArgs);
+    return entryRepo.listEntriesByPattern(specs[0].rootName, filter);
+  }
+
+  import std.array : Appender;
+
+  Appender!(Entry[]) allEntries;
   bool[long] seenIds;
-
   foreach (ref const spec; specs) {
-    ListEntriesFilter filter;
-    filter.subpath = spec.hasSubpath ? spec.subpath : null;
-    filter.typeFilter = listArgs.typeFilter;
-    filter.sort = listArgs.sortField;
-    filter.useGlob = listArgs.useGlob;
-    filter.hashPattern = listArgs.hasHash ? listArgs.hashPattern : null;
-
-    const batch = entryRepo.listEntriesByPattern(spec.rootName, filter);
+    const ListEntriesFilter filter = buildListFilter(spec, listArgs);
+    const Entry[] batch = entryRepo.listEntriesByPattern(spec.rootName, filter);
     foreach (ref const e; batch) {
       if (e.id !in seenIds) {
         seenIds[e.id] = true;
-        allEntries ~= e;
+        allEntries.put(e);
       }
     }
   }
-  return allEntries;
+  return allEntries.data;
+}
+
+ListEntriesFilter buildListFilter(in TargetSpec spec, in ListArgs listArgs) {
+  ListEntriesFilter filter;
+  filter.subpath = spec.hasSubpath ? spec.subpath : null;
+  filter.typeFilter = listArgs.typeFilter;
+  filter.sort = listArgs.sortField;
+  filter.useGlob = listArgs.useGlob;
+  filter.hashPattern = listArgs.hasHash ? listArgs.hashPattern : null;
+  return filter;
 }
 
 bool resolveHashQueryFilter(

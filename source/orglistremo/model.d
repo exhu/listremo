@@ -216,33 +216,39 @@ struct DuplicateGroup {
 }
 
 DuplicateGroup[] groupDuplicates(in Entry[] entries) {
-  DuplicateGroup[] groups;
   if (entries.length == 0) {
-    return groups;
+    return null;
   }
 
-  void startNewGroup(ref DuplicateGroup group, in Entry e) {
-    group = DuplicateGroup();
-    group.sha256 = e.sha256;
-    group.size = e.size;
-    group.isDir = e.isDir;
-    group.entries ~= e;
-  }
+  import std.array : Appender;
 
-  DuplicateGroup currentGroup;
-  startNewGroup(currentGroup, entries[0]);
+  Appender!(DuplicateGroup[]) groups;
+  Appender!(Entry[]) currentEntries;
+  string currentSha = entries[0].sha256;
+  ulong currentSize = entries[0].size;
+  bool currentIsDir = entries[0].isDir;
+  currentEntries.put(entries[0]);
 
   foreach (i; 1 .. entries.length) {
-    if (entries[i].sha256 == currentGroup.sha256 &&
-        entries[i].isDir == currentGroup.isDir) {
-      currentGroup.entries ~= entries[i];
+    if (entries[i].sha256 == currentSha &&
+        entries[i].isDir == currentIsDir) {
+      currentEntries.put(entries[i]);
     } else {
-      groups ~= currentGroup;
-      startNewGroup(currentGroup, entries[i]);
+      groups.put(
+        DuplicateGroup(currentSha, currentSize, currentIsDir,
+          currentEntries.data)
+      );
+      currentEntries = Appender!(Entry[]).init;
+      currentSha = entries[i].sha256;
+      currentSize = entries[i].size;
+      currentIsDir = entries[i].isDir;
+      currentEntries.put(entries[i]);
     }
   }
-  groups ~= currentGroup;
-  return groups;
+  groups.put(
+    DuplicateGroup(currentSha, currentSize, currentIsDir, currentEntries.data)
+  );
+  return groups.data;
 }
 
 unittest {
