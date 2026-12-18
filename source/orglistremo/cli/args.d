@@ -1,11 +1,10 @@
 module orglistremo.cli.args;
 
-import std.conv : to;
 import std.stdio : stderr, writefln;
 
 package(orglistremo):
 
-bool isFlag(string s) {
+bool isFlag(string s) @safe pure nothrow @nogc {
   return s.length > 0 && s[0] == '-';
 }
 
@@ -75,25 +74,36 @@ bool parseChoice(T)(string raw, out T parsed, string optionName = null) {
   import std.traits : EnumMembers;
 
   static foreach (member; EnumMembers!T) {
-    if (raw == member.to!string) {
+    if (raw == __traits(identifier, member)) {
       parsed = member;
       return true;
     }
   }
   if (optionName.length > 0) {
-    import std.array : join;
-    string[] validNames;
-    static foreach (member; EnumMembers!T) {
-      validNames ~= member.to!string;
-    }
+    enum string validList = buildValidChoices!T();
     stderr.writefln(
       "Invalid %s '%s'. Valid values: %s.",
       optionName,
       raw,
-      validNames.join(", ")
+      validList
     );
   }
   return false;
+}
+
+private:
+
+string buildValidChoices(T)() @safe pure {
+  import std.traits : EnumMembers;
+
+  string res;
+  static foreach (idx, member; EnumMembers!T) {
+    if (idx > 0) {
+      res ~= ", ";
+    }
+    res ~= __traits(identifier, member);
+  }
+  return res;
 }
 
 unittest {

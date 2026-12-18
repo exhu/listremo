@@ -2,6 +2,7 @@ module orglistremo.cli.root_cmd;
 
 import orglistremo.cli.context : DbContext, requireWritable;
 import orglistremo.db.repo : RootRepository;
+import orglistremo.model : checkRootNameError, checkRootPathError;
 import orglistremo.output.formatter : outputRoots;
 import orglistremo.output.options : info, OutputOptions;
 import std.format : format;
@@ -56,21 +57,15 @@ int handleRootAdd(
     return 1;
   }
   const string name = args[2];
-  if (name.length == 0) {
-    stderr.writeln("Error: Root name cannot be empty.");
+  const string nameErr = checkRootNameError(name);
+  if (nameErr !is null) {
+    stderr.writefln("Error: %s", nameErr);
     return 1;
   }
-  import std.algorithm.searching : canFind;
-  if (name.canFind(':')) {
-    stderr.writeln("Error: Root name cannot contain ':'.");
+  string normPath;
+  if (!normalizeRootPath(args[3], normPath)) {
     return 1;
   }
-  const string rawPath = args[3];
-  if (rawPath.length == 0) {
-    stderr.writeln("Error: Root path cannot be empty.");
-    return 1;
-  }
-  const string normPath = buildNormalizedPath(absolutePath(rawPath));
   try {
     rootRepo.addRoot(name, normPath);
     info(opts, format("Registered root '%s' -> '%s'", name, normPath));
@@ -115,12 +110,10 @@ int handleRootSetPath(
     stderr.writeln("Error: Root name cannot be empty.");
     return 1;
   }
-  const string rawPath = args[3];
-  if (rawPath.length == 0) {
-    stderr.writeln("Error: Root path cannot be empty.");
+  string normPath;
+  if (!normalizeRootPath(args[3], normPath)) {
     return 1;
   }
-  const string normPath = buildNormalizedPath(absolutePath(rawPath));
   if (rootRepo.setPath(name, normPath)) {
     info(opts, format("Updated path for '%s' -> '%s'", name, normPath));
     return 0;
@@ -142,6 +135,18 @@ int handleRootList(
   const summaries = rootRepo.listRoots(pattern);
   outputRoots(summaries, opts);
   return 0;
+}
+
+private:
+
+bool normalizeRootPath(string rawPath, out string normPath) {
+  const string pathErr = checkRootPathError(rawPath);
+  if (pathErr !is null) {
+    stderr.writefln("Error: %s", pathErr);
+    return false;
+  }
+  normPath = buildNormalizedPath(absolutePath(rawPath));
+  return true;
 }
 
 unittest {

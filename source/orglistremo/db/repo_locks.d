@@ -1,6 +1,6 @@
 module orglistremo.db.repo_locks;
 
-import d2sqlite3 : Database, ResultRange, Row, Statement;
+import d2sqlite3 : Database, PeekMode, ResultRange, Row, Statement;
 import orglistremo.db.transaction : withTransaction;
 import orglistremo.internal.os : isPidAlive;
 import std.process : thisProcessID;
@@ -10,16 +10,11 @@ package(orglistremo):
 struct SyncLockInfo {
   long rootId;
   int pid;
-  long startedAt;
   string hostname;
+  long startedAt;
 }
 
-struct LockRequest {
-  long rootId;
-  int pid;
-  string hostname;
-  long startedAt;
-}
+alias LockRequest = SyncLockInfo;
 
 struct SyncLockRepository {
   this(Database db) {
@@ -97,11 +92,12 @@ struct SyncLockRepository {
 
 private:
   static SyncLockInfo readLockRow(long rootId, Row row) {
+    const string hostSlice = row.peek!(string, PeekMode.slice)(2);
     return SyncLockInfo(
       rootId,
       row.peek!int(0),
-      row.peek!long(1),
-      row.peek!string(2)
+      hostSlice.length > 0 ? hostSlice.idup : "",
+      row.peek!long(1)
     );
   }
 

@@ -18,6 +18,8 @@ import std.file :
   timeLastModified;
 import std.path : baseName;
 
+package(orglistremo):
+
 struct SyncResult {
   ulong fileCount;
   ulong dirCount;
@@ -145,8 +147,7 @@ void validateSyncPreconditions(
 
 void commitRootSync(ref EntryRepository entryRepo, const ref Root root) {
   const freeSpaceOpt = getDeviceFreeSpace(root.path);
-  const ulong freeSpace =
-    freeSpaceOpt.isNull ? 0 : cast(ulong) freeSpaceOpt.get;
+  const ulong freeSpace = freeSpaceOpt.isNull ? 0 : freeSpaceOpt.get;
   const bool hasFreeSpace = !freeSpaceOpt.isNull;
   const long syncTimestamp = Clock.currTime.toUnixTime();
 

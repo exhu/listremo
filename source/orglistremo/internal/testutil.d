@@ -8,10 +8,6 @@ import d2sqlite3 : Database, Statement;
 import std.stdio : File;
 
 struct TempDir {
-  static TempDir create(string tag = "test") {
-    return TempDir(tag);
-  }
-
   this(string tag) {
     import core.atomic : atomicOp;
     import std.file : exists, mkdirRecurse, tempDir;

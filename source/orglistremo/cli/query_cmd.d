@@ -6,7 +6,7 @@ import orglistremo.cli.roots : resolveRoots, RootLookupOptions, RootQuery;
 import orglistremo.db.repo :
   EntryRepository, HashQueryFilter, ListEntriesFilter, RootRepository;
 import orglistremo.model :
-  Entry, EntryType, Root, SortField, TargetSpec;
+  Entry, EntryType, groupDuplicates, Root, SortField, TargetSpec;
 import orglistremo.output.formatter :
   outputDuplicates, outputEntries, outputUnique;
 import orglistremo.output.options : OutputOptions;
@@ -137,20 +137,14 @@ int handleDuplicatesCommand(
   string[] args,
   in OutputOptions opts
 ) {
-  DuplicateOrUniqueArgs parsedArgs;
-  if (!parseDuplicateOrUniqueArgs("duplicates", args, parsedArgs)) {
-    return 1;
-  }
-
-  RootRepository rootRepo = RootRepository(db);
   HashQueryFilter filter;
-  if (!resolveHashQueryFilter(rootRepo, parsedArgs, filter)) {
+  if (!prepareHashQuery(db, args, filter)) {
     return 1;
   }
 
   EntryRepository entryRepo = EntryRepository(db);
   const rawEntries = entryRepo.listDuplicates(filter);
-  const groups = entryRepo.groupDuplicates(rawEntries);
+  const groups = groupDuplicates(rawEntries);
   outputDuplicates(groups, opts);
   return 0;
 }
@@ -160,14 +154,8 @@ int handleUniqueCommand(
   string[] args,
   in OutputOptions opts
 ) {
-  DuplicateOrUniqueArgs parsedArgs;
-  if (!parseDuplicateOrUniqueArgs("unique", args, parsedArgs)) {
-    return 1;
-  }
-
-  RootRepository rootRepo = RootRepository(db);
   HashQueryFilter filter;
-  if (!resolveHashQueryFilter(rootRepo, parsedArgs, filter)) {
+  if (!prepareHashQuery(db, args, filter)) {
     return 1;
   }
 
@@ -183,36 +171,44 @@ void sortEntries(Entry[] entries, SortField sortField) {
   switch (sortField) {
     case SortField.size:
       entries.sort!((ref const Entry a, ref const Entry b) {
-        if (a.size != b.size) {
-          return a.size > b.size;
-        }
-        return (a.rootName != b.rootName)
-          ? (a.rootName < b.rootName)
-          : (a.relPath < b.relPath);
+        return a.size != b.size ? a.size > b.size : lessByPath(a, b);
       });
       break;
     case SortField.mtime:
       entries.sort!((ref const Entry a, ref const Entry b) {
-        if (a.mtime != b.mtime) {
-          return a.mtime > b.mtime;
-        }
-        return (a.rootName != b.rootName)
-          ? (a.rootName < b.rootName)
-          : (a.relPath < b.relPath);
+        return a.mtime != b.mtime ? a.mtime > b.mtime : lessByPath(a, b);
       });
       break;
     case SortField.path:
     default:
       entries.sort!((ref const Entry a, ref const Entry b) {
-        return (a.rootName != b.rootName)
-          ? (a.rootName < b.rootName)
-          : (a.relPath < b.relPath);
+        return lessByPath(a, b);
       });
       break;
   }
 }
 
 private:
+
+bool lessByPath(ref const Entry a, ref const Entry b) @safe pure nothrow @nogc {
+  return (a.rootName != b.rootName)
+    ? (a.rootName < b.rootName)
+    : (a.relPath < b.relPath);
+}
+
+bool prepareHashQuery(
+  ref Database db,
+  string[] args,
+  out HashQueryFilter filter
+) {
+  const string cmdName = args.length > 0 ? args[0] : "query";
+  DuplicateOrUniqueArgs parsedArgs;
+  if (!parseDuplicateOrUniqueArgs(cmdName, args, parsedArgs)) {
+    return false;
+  }
+  RootRepository rootRepo = RootRepository(db);
+  return resolveHashQueryFilter(rootRepo, parsedArgs, filter);
+}
 
 struct TargetSpecRequest {
   const(string)[] rawTargets;

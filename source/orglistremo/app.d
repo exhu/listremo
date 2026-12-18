@@ -2,6 +2,7 @@ module orglistremo.app;
 
 import d2sqlite3 : Database;
 import orglistremo.cli;
+import orglistremo.cli.args : parseChoice;
 import orglistremo.cli.context : DbContext;
 import orglistremo.cli.ignore_cmd :
   handleIgnoreCommand, handleIgnoreDeleteCommand;
@@ -204,12 +205,8 @@ bool buildOutputOptions(
   in CliGlobalOptions globals,
   out OutputOptions opts
 ) {
-  if (globals.formatStr != "console" && globals.formatStr != "csv" &&
-      globals.formatStr != "html") {
-    stderr.writefln(
-      "Invalid --format '%s'. Valid values: console, csv, html.",
-      globals.formatStr
-    );
+  OutputFormat parsedFormat;
+  if (!parseChoice(globals.formatStr, parsedFormat, "--format")) {
     return false;
   }
 
@@ -223,12 +220,12 @@ bool buildOutputOptions(
     return false;
   }
 
-  if (globals.htmlFlag || globals.formatStr == "html") {
+  if (globals.htmlFlag) {
     opts.format = OutputFormat.html;
-  } else if (globals.csvFlag || globals.formatStr == "csv") {
+  } else if (globals.csvFlag) {
     opts.format = OutputFormat.csv;
   } else {
-    opts.format = OutputFormat.console;
+    opts.format = parsedFormat;
   }
 
   opts.styler.enabled = (opts.format == OutputFormat.console)

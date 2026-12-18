@@ -1,9 +1,10 @@
 module orglistremo.output.csv;
 
 import orglistremo.model : DuplicateGroup, Entry, RootSummary;
-import orglistremo.output.units : formatIso8601;
-import std.format : format;
+import orglistremo.output.units : formatEntryType, formatIso8601;
 import std.stdio : File, stdout;
+
+package(orglistremo):
 
 void printCsvRoots(in RootSummary[] summaries, File outStream = stdout) {
   outStream.writeln(
@@ -11,30 +12,32 @@ void printCsvRoots(in RootSummary[] summaries, File outStream = stdout) {
   );
   foreach (ref s; summaries) {
     const syncStr = s.root.hasLastSync ? formatIso8601(s.root.lastSync) : "";
-    const freeStr = s.root.hasFreeSpace ? format("%d", s.root.freeSpace) : "";
-    outStream.writefln(
-      "%s,%s,%s,%d,%d,%d,%s",
+    outStream.writef(
+      "%s,%s,%s,%d,%d,%d,",
       escapeCsvField(s.root.name),
       escapeCsvField(s.root.path),
       escapeCsvField(syncStr),
       s.fileCount,
       s.dirCount,
-      s.totalSize,
-      escapeCsvField(freeStr)
+      s.totalSize
     );
+    if (s.root.hasFreeSpace) {
+      outStream.writefln("%d", s.root.freeSpace);
+    } else {
+      outStream.writeln();
+    }
   }
 }
 
 void printCsvEntries(in Entry[] entries, File outStream = stdout) {
   outStream.writeln("root,full_path,rel_path,type,size,mtime,sha256");
   foreach (ref e; entries) {
-    const typeStr = e.isDir ? "D" : "F";
     outStream.writefln(
       "%s,%s,%s,%s,%d,%s,%s",
       escapeCsvField(e.rootName),
       escapeCsvField(e.fullPath()),
       escapeCsvField(e.relPath),
-      typeStr,
+      formatEntryType(e.isDir, true),
       e.size,
       escapeCsvField(formatIso8601(e.mtime)),
       escapeCsvField(e.sha256)
@@ -68,12 +71,11 @@ void writeHashQueryHeader(File outStream) {
 }
 
 void writeHashQueryRow(in Entry e, File outStream) {
-  const typeStr = e.isDir ? "D" : "F";
   outStream.writefln(
     "%s,%d,%s,%s,%s,%s,%s",
     escapeCsvField(e.sha256),
     e.size,
-    typeStr,
+    formatEntryType(e.isDir, true),
     escapeCsvField(e.rootName),
     escapeCsvField(e.fullPath()),
     escapeCsvField(e.relPath),
@@ -125,8 +127,8 @@ unittest {
   assert(iso[10] == 'T');
 
   // Test printCsvRoots with and without lastSync and freeSpace
-  Root r1 = Root(1, "r1", "/mnt/r1", 1000, 1700000000, true, 5000, true);
-  Root r2 = Root(2, "r2", "/mnt/r2", 1000, 0, false, 0, false);
+  Root r1 = Root(1, "r1", "/mnt/r1", 1000, 1700000000, 5000, true, true);
+  Root r2 = Root(2, "r2", "/mnt/r2", 1000, 0, 0, false, false);
   RootSummary[] roots = [
     RootSummary(r1, 5, 1, 100),
     RootSummary(r2, 0, 0, 0)

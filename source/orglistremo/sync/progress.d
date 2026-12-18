@@ -1,7 +1,5 @@
 module orglistremo.sync.progress;
 
-import std.format : format;
-
 package(orglistremo):
 
 enum SyncPhase {
@@ -12,6 +10,8 @@ enum SyncPhase {
 
 struct SyncIssue {
   string describe() const {
+    import std.format : format;
+
     const action = isDir ? "access directory" : "read file";
     return format("Failed to %s '%s': %s", action, path, message);
   }

@@ -7,7 +7,7 @@ import orglistremo.cli.context :
   backupIfRequested, BackupOptions, DbContext, requireWritable;
 import orglistremo.cli.roots :
   MultiRootQuery, resolveRoots, RootLookupOptions;
-import orglistremo.db.connection : readDbSchemaVersion;
+import orglistremo.db.connection : openReadOnlyDatabase, readDbSchemaVersion;
 import orglistremo.db.repo :
   EntryRepository, RootRepository, SyncSaveParams;
 import orglistremo.db.transaction : withTransaction;
@@ -74,7 +74,7 @@ bool resolveImportSourceRoots(
     false, importArgs.sourceDbPath
   );
   const MultiRootQuery query = MultiRootQuery(
-    importArgs.rootPatterns.dup, lookupOpts
+    importArgs.rootPatterns, lookupOpts
   );
   return resolveRoots(srcRootRepo, query, matchedRoots);
 }
@@ -288,12 +288,8 @@ bool openSourceDatabase(
   string sourceDbPath,
   out Database sourceDb
 ) {
-  import std.format : format;
-
   try {
-    sourceDb = Database(sourceDbPath);
-    sourceDb.execute(format("PRAGMA busy_timeout = %d;", ctx.busyTimeoutMs));
-    sourceDb.execute("PRAGMA query_only = ON;");
+    sourceDb = openReadOnlyDatabase(sourceDbPath, ctx.busyTimeoutMs);
   } catch (Exception e) {
     stderr.writefln(
       "Failed to open source database '%s': %s", sourceDbPath, e.msg
@@ -625,7 +621,7 @@ unittest {
 }
 
 unittest {
-  import orglistremo.db.connection : openDatabaseChecked;
+  import orglistremo.db.connection : DbOpenResult, openDatabaseChecked;
   import orglistremo.internal.testutil : createLegacyV0Db, TempDir;
 
   TempDir testDir = TempDir("importer");
@@ -636,7 +632,7 @@ unittest {
   createLegacyV0Db(oldVerPath);
 
   {
-    auto srcOpen = openDatabaseChecked(srcPath);
+    DbOpenResult srcOpen = openDatabaseChecked(srcPath);
     scope (exit) {
       srcOpen.db.close();
     }
@@ -674,7 +670,7 @@ unittest {
     );
   }
 
-  auto dstOpen = openDatabaseChecked(dstPath);
+  DbOpenResult dstOpen = openDatabaseChecked(dstPath);
   scope (exit) {
     dstOpen.db.close();
   }

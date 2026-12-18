@@ -2,14 +2,18 @@ module orglistremo.output.console;
 
 import core.time : dur, Duration, MonoTime;
 import orglistremo.internal.os : getTerminalWidth, isStdoutTty, isTty;
-import orglistremo.model : DuplicateGroup, Entry, RootSummary;
+import orglistremo.model :
+  DuplicateGroup, DuplicateStats, Entry, RootSummary, summarizeDuplicates;
 import orglistremo.output.options :
   ColorMode, OutputFormat, OutputOptions, Styler;
 import orglistremo.output.units :
-  formatHash, formatLastSync, formatSizeHuman, formatUnixTime;
+  formatEntryType, formatFreeSpace, formatHash, formatLastSync,
+  formatSizeHuman, formatUnixTime;
 import orglistremo.sync.progress : SyncPhase, SyncProgress;
 import std.format : format;
 import std.stdio : File, stdout;
+
+package(orglistremo):
 
 final class ConsoleProgressReporter {
   this(
@@ -60,7 +64,8 @@ final class ConsoleProgressReporter {
     return lastVisibleLen;
   }
 
-  package(orglistremo) void enableTtyForTest(bool enabled = true) {
+package(orglistremo):
+  void enableTtyForTest(bool enabled = true) {
     this.isTty = enabled;
   }
 
@@ -95,14 +100,11 @@ private:
     const string styledTag = isHash ? styler.size(tag) : styler.header(tag);
 
     const string sizeStr = formatSizeHuman(progress.totalBytes);
-    const string unstyledPrefix = format(
-      "  %s %d files, %d dirs (%s) | ",
-      tag, progress.fileCount, progress.dirCount, sizeStr
+    const string prefixTail = format(
+      " %d files, %d dirs (%s) | ",
+      progress.fileCount, progress.dirCount, sizeStr
     );
-    const string styledPrefix = format(
-      "  %s %d files, %d dirs (%s) | ",
-      styledTag, progress.fileCount, progress.dirCount, sizeStr
-    );
+    const string styledPrefix = "  " ~ styledTag ~ prefixTail;
 
     string rawPath = progress.currentPath;
     if (isHash && progress.fileBytesTotal > 0) {
@@ -113,7 +115,7 @@ private:
     }
 
     const uint termWidth = getTerminalWidth(stream.fileno);
-    const size_t visiblePrefixLen = unstyledPrefix.length;
+    const size_t visiblePrefixLen = 2 + tag.length + prefixTail.length;
     const size_t avail = (termWidth > visiblePrefixLen + 1)
       ? termWidth - visiblePrefixLen - 1
       : 0;
@@ -195,9 +197,9 @@ void printConsoleRoots(
     const string syncTimeStr = formatLastSync(
       s.root.lastSync, s.root.hasLastSync
     );
-    const string freeStr = s.root.hasFreeSpace
-      ? formatSizeHuman(s.root.freeSpace)
-      : "-";
+    const string freeStr = formatFreeSpace(
+      s.root.freeSpace, s.root.hasFreeSpace
+    );
     outStream.writefln(
       "%s %s %s %s %s %s %s",
       options.styler.root(format("%-18s", s.root.name)),
@@ -231,7 +233,7 @@ void printConsoleEntries(
   );
 
   foreach (ref const e; entries) {
-    const string typeStr = e.isDir ? "DIR" : "FILE";
+    const string typeStr = formatEntryType(e.isDir);
     const string pathStr = formatEntryPath(e, options.styler);
     const string hStr = formatHash(e.sha256, options.fullHash);
     const string sizeStr = formatSizeHuman(e.size);
@@ -262,17 +264,10 @@ void printConsoleDuplicates(
     return;
   }
 
-  ulong totalDuplicateBytes = 0;
-  ulong duplicateCopies = 0;
+  const DuplicateStats stats = summarizeDuplicates(groups);
 
   foreach (ref const g; groups) {
-    const ulong copies = cast(ulong) g.entries.length;
-    if (copies > 1) {
-      duplicateCopies += (copies - 1);
-      totalDuplicateBytes += (copies - 1) * g.size;
-    }
-
-    const string typeStr = g.isDir ? "DIR" : "FILE";
+    const string typeStr = formatEntryType(g.isDir);
     const string hStr = formatHash(g.sha256, options.fullHash);
     const string sizeStr = formatSizeHuman(g.size);
 
@@ -281,7 +276,7 @@ void printConsoleDuplicates(
       g.isDir ? options.styler.dir(typeStr) : typeStr,
       options.styler.hash(hStr),
       options.styler.size(sizeStr),
-      copies
+      g.entries.length
     );
 
     foreach (ref const e; g.entries) {
@@ -292,9 +287,9 @@ void printConsoleDuplicates(
 
   outStream.writefln(
     "\nSummary: %d duplicate group(s), %d wasted copies (%s recoverable)",
-    groups.length,
-    duplicateCopies,
-    options.styler.size(formatSizeHuman(totalDuplicateBytes))
+    stats.groupCount,
+    stats.duplicateCopies,
+    options.styler.size(formatSizeHuman(stats.duplicateBytes))
   );
 }
 
@@ -314,7 +309,7 @@ void printConsoleUnique(
 
 private:
 
-size_t countCodePoints(string s) {
+size_t countCodePoints(string s) @safe pure nothrow @nogc {
   size_t count = 0;
   foreach (const char c; s) {
     if ((c & 0xC0) != 0x80) {
@@ -324,7 +319,10 @@ size_t countCodePoints(string s) {
   return count;
 }
 
-size_t findSuffixStart(string s, size_t targetCodePoints) {
+size_t findSuffixStart(
+  string s,
+  size_t targetCodePoints
+) @safe pure nothrow @nogc {
   if (targetCodePoints == 0 || s.length == 0) {
     return s.length;
   }
@@ -387,7 +385,7 @@ unittest {
   OutputOptions optsNoColor;
   optsNoColor.styler.enabled = false;
 
-  Root r = Root(1, "main", "/mnt/data", 1000, 2000, true);
+  Root r = Root(1, "main", "/mnt/data", 1000, 2000, 0, true, false);
   RootSummary[] roots = [RootSummary(r, 10, 2, 2048)];
 
   const rootsOut = captureOutput((File f) {

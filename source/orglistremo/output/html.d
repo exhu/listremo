@@ -6,11 +6,12 @@ import orglistremo.model :
   summarizeDuplicates;
 import orglistremo.output.options : OutputOptions;
 import orglistremo.output.units :
-  formatHash, formatLastSync, formatSizeHuman, formatUnixTime;
-import std.algorithm.sorting : sort;
-import std.array : Appender, appender;
+  formatEntryType, formatFreeSpace, formatHash, formatLastSync,
+  formatSizeHuman, formatUnixTime;
 import std.format : format;
 import std.stdio : File, stdout;
+
+package(orglistremo):
 
 void printHtmlRoots(
   in RootSummary[] summaries,
@@ -20,8 +21,7 @@ void printHtmlRoots(
   writeHtmlDocHeader(outStream, "listremo - Roots");
   writePageHeader(
     outStream,
-    "Storage Roots",
-    format("%d root(s)", summaries.length)
+    PageHeader("Storage Roots", format("%d root(s)", summaries.length), false)
   );
 
   if (summaries.length == 0) {
@@ -47,7 +47,10 @@ void printHtmlEntries(
     stats.dirCount,
     formatSizeHuman(stats.totalSize)
   );
-  writeTreePageHeader(outStream, "Catalog Entries", badgeText);
+  writePageHeader(
+    outStream,
+    PageHeader("Catalog Entries", badgeText, true)
+  );
 
   if (entries.length == 0) {
     outStream.writeln(`  <p class="empty">No entries found.</p>`);
@@ -72,7 +75,10 @@ void printHtmlDuplicates(
     stats.duplicateCopies,
     formatSizeHuman(stats.duplicateBytes)
   );
-  writeTreePageHeader(outStream, "Duplicate Entries", badgeText);
+  writePageHeader(
+    outStream,
+    PageHeader("Duplicate Entries", badgeText, true)
+  );
 
   if (groups.length == 0) {
     outStream.writeln(`  <p class="empty">No duplicate entries found.</p>`);
@@ -100,7 +106,10 @@ void printHtmlUnique(
     stats.dirCount,
     formatSizeHuman(stats.totalSize)
   );
-  writeTreePageHeader(outStream, "Unique Entries", badgeText);
+  writePageHeader(
+    outStream,
+    PageHeader("Unique Entries", badgeText, true)
+  );
 
   if (entries.length == 0) {
     outStream.writeln(`  <p class="empty">No unique entries found.</p>`);
@@ -123,7 +132,10 @@ string escapeHtml(string s) {
     return s;
   }
 
+  import std.array : Appender, appender;
+
   Appender!string app = appender!string();
+  app.reserve(s.length + 16);
   foreach (const char c; s) {
     switch (c) {
       case '&':
@@ -185,6 +197,8 @@ final class HtmlTreeNode {
   }
 
   void sortChildren() {
+    import std.algorithm.sorting : sort;
+
     dirs.sort!((a, b) => a.name < b.name);
     files.sort!((a, b) => a.name < b.name);
     foreach (d; dirs) {
@@ -210,33 +224,36 @@ struct HtmlTreeRoot {
   HtmlTreeNode rootNode;
 }
 
-void writePageHeader(File outStream, string title, string badgeText) {
-  outStream.writeln(`  <div class="header">`);
-  outStream.writefln(`    <h1 class="title">%s</h1>`, escapeHtml(title));
-  outStream.writefln(
-    `    <span class="badge">%s</span>`,
-    escapeHtml(badgeText)
-  );
-  outStream.writeln(`  </div>`);
+struct PageHeader {
+  string title;
+  string badgeText;
+  bool withTreeControls;
 }
 
-void writeTreePageHeader(File outStream, string title, string badgeText) {
+void writePageHeader(File outStream, in PageHeader header) {
   outStream.writeln(`  <div class="header">`);
-  outStream.writefln(`    <h1 class="title">%s</h1>`, escapeHtml(title));
-  outStream.writeln(`    <div class="toolbar">`);
   outStream.writefln(
-    `      <span class="badge">%s</span>`,
-    escapeHtml(badgeText)
+    `    <h1 class="title">%s</h1>`, escapeHtml(header.title)
   );
-  outStream.writeln(
-    `      <button type="button" class="btn" ` ~
-    `onclick="toggleAll(true)">Expand All</button>`
-  );
-  outStream.writeln(
-    `      <button type="button" class="btn" ` ~
-    `onclick="toggleAll(false)">Collapse All</button>`
-  );
-  outStream.writeln(`    </div>`);
+  if (header.withTreeControls) {
+    outStream.writeln(`    <div class="toolbar">`);
+    outStream.writefln(
+      `      <span class="badge">%s</span>`, escapeHtml(header.badgeText)
+    );
+    outStream.writeln(
+      `      <button type="button" class="btn" ` ~
+      `onclick="toggleAll(true)">Expand All</button>`
+    );
+    outStream.writeln(
+      `      <button type="button" class="btn" ` ~
+      `onclick="toggleAll(false)">Collapse All</button>`
+    );
+    outStream.writeln(`    </div>`);
+  } else {
+    outStream.writefln(
+      `    <span class="badge">%s</span>`, escapeHtml(header.badgeText)
+    );
+  }
   outStream.writeln(`  </div>`);
 }
 
@@ -263,9 +280,9 @@ void renderRootsTable(in RootSummary[] summaries, File outStream) {
 
 void renderRootRow(in RootSummary s, File outStream) {
   const string syncStr = formatLastSync(s.root.lastSync, s.root.hasLastSync);
-  const string freeStr = s.root.hasFreeSpace
-    ? formatSizeHuman(s.root.freeSpace)
-    : "-";
+  const string freeStr = formatFreeSpace(
+    s.root.freeSpace, s.root.hasFreeSpace
+  );
   outStream.writeln(`      <tr>`);
   outStream.writefln(
     `        <td><strong>%s</strong></td>`, escapeHtml(s.root.name)
@@ -295,7 +312,7 @@ void renderDuplicateGroup(
   size_t groupNum,
   HtmlWriter writer
 ) {
-  const string typeStr = g.isDir ? "DIR" : "FILE";
+  const string typeStr = formatEntryType(g.isDir);
   const string hStr = formatHash(g.sha256, writer.options.fullHash);
   const string sizeStr = formatSizeHuman(g.size);
   File outStream = writer.outStream;
@@ -411,29 +428,11 @@ void renderTreeRoot(
   File outStream
 ) {
   outStream.writeln(`  <div class="root-tree">`);
-  outStream.writeln(`    <details class="tree-dir" open>`);
-  outStream.writeln(`      <summary class="dir-summary">`);
-  outStream.writeln(`        <span class="chevron">&#9654;</span>`);
-  outStream.writeln(`        <span class="icon">&#128193;</span>`);
-  outStream.writefln(
-    `        <span class="name"><strong>%s:/</strong></span>`,
-    escapeHtml(tree.rootName)
+  const string labelHtml =
+    "<strong>" ~ escapeHtml(tree.rootName) ~ ":/</strong>";
+  renderDirDetails(
+    tree.rootNode, labelHtml, HtmlWriter(outStream, options)
   );
-
-  renderNodeMeta(tree.rootNode, options, outStream);
-
-  outStream.writeln(`      </summary>`);
-  outStream.writeln(`      <ul class="tree-children">`);
-
-  foreach (d; tree.rootNode.dirs) {
-    renderDirectoryNode(d, options, outStream);
-  }
-  foreach (f; tree.rootNode.files) {
-    renderFileLeaf(f, options, outStream);
-  }
-
-  outStream.writeln(`      </ul>`);
-  outStream.writeln(`    </details>`);
   outStream.writeln(`  </div>`);
 }
 
@@ -443,30 +442,36 @@ void renderDirectoryNode(
   File outStream
 ) {
   outStream.writeln(`        <li class="tree-node">`);
-  outStream.writeln(`          <details class="tree-dir" open>`);
-  outStream.writeln(`            <summary class="dir-summary">`);
-  outStream.writeln(`              <span class="chevron">&#9654;</span>`);
-  outStream.writeln(`              <span class="icon">&#128193;</span>`);
-  outStream.writefln(
-    `              <span class="name">%s</span>`,
-    escapeHtml(node.name)
+  renderDirDetails(
+    node, escapeHtml(node.name), HtmlWriter(outStream, options)
   );
+  outStream.writeln(`        </li>`);
+}
 
-  renderNodeMeta(node, options, outStream);
-
-  outStream.writeln(`            </summary>`);
-  outStream.writeln(`            <ul class="tree-children">`);
+void renderDirDetails(
+  in HtmlTreeNode node,
+  string labelHtml,
+  HtmlWriter writer
+) {
+  File outStream = writer.outStream;
+  outStream.writeln(`    <details class="tree-dir" open>`);
+  outStream.writeln(`      <summary class="dir-summary">`);
+  outStream.writeln(`        <span class="chevron">&#9654;</span>`);
+  outStream.writeln(`        <span class="icon">&#128193;</span>`);
+  outStream.writefln(`        <span class="name">%s</span>`, labelHtml);
+  renderNodeMeta(node, writer.options, outStream);
+  outStream.writeln(`      </summary>`);
+  outStream.writeln(`      <ul class="tree-children">`);
 
   foreach (d; node.dirs) {
-    renderDirectoryNode(d, options, outStream);
+    renderDirectoryNode(d, writer.options, outStream);
   }
   foreach (f; node.files) {
-    renderFileLeaf(f, options, outStream);
+    renderFileLeaf(f, writer.options, outStream);
   }
 
-  outStream.writeln(`            </ul>`);
-  outStream.writeln(`          </details>`);
-  outStream.writeln(`        </li>`);
+  outStream.writeln(`      </ul>`);
+  outStream.writeln(`    </details>`);
 }
 
 void renderFileLeaf(

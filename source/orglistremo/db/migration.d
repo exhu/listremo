@@ -4,7 +4,7 @@ import d2sqlite3 : Database, ResultRange, Statement;
 import orglistremo.app_version : appVersion;
 import orglistremo.db.internal.schema : tableExists;
 import orglistremo.db.schema_version : schemaVersion;
-import orglistremo.db.transaction : withTransaction;
+import orglistremo.db.transaction : withQueryOnlyDisabled, withTransaction;
 import std.datetime.systime : Clock;
 import std.typecons : Nullable;
 
@@ -33,19 +33,10 @@ void migrateDatabase(ref Database db, int fromVersion) {
     );
   }
 
-  const bool wasQueryOnly =
-    db.execute("PRAGMA query_only;").oneValue!int != 0;
-  if (wasQueryOnly) {
-    db.execute("PRAGMA query_only = OFF;");
-  }
-  scope (failure) {
-    if (wasQueryOnly) {
-      db.execute("PRAGMA query_only = ON;");
-    }
-  }
-
-  withTransaction(db, {
-    runMigrationSteps(db, fromVersion);
+  withQueryOnlyDisabled(db, false, {
+    withTransaction(db, {
+      runMigrationSteps(db, fromVersion);
+    });
   });
   applyWritePragmas(db);
 }
@@ -55,21 +46,18 @@ void migrateFrom0to1(ref Database db, long creationDate, long now) {
   insertVersionRow(db, VersionRow(1, creationDate, now));
 }
 
-void migrateFrom1to2(ref Database db, long now) {
+void migrateFrom1to2(ref Database db, long creationDate, long now) {
   createSyncLocksTable(db);
-  const creationDate = resolveDbCreationDate(db, now);
   insertVersionRow(db, VersionRow(2, creationDate, now));
 }
 
-void migrateFrom2to3(ref Database db, long now) {
+void migrateFrom2to3(ref Database db, long creationDate, long now) {
   addFreeSpaceColumn(db);
-  const creationDate = resolveDbCreationDate(db, now);
   insertVersionRow(db, VersionRow(3, creationDate, now));
 }
 
-void migrateFrom3to4(ref Database db, long now) {
+void migrateFrom3to4(ref Database db, long creationDate, long now) {
   createRootIgnoresTable(db);
-  const creationDate = resolveDbCreationDate(db, now);
   insertVersionRow(db, VersionRow(4, creationDate, now));
 }
 
@@ -194,13 +182,13 @@ void runMigrationSteps(ref Database db, int fromVersion) {
         migrateFrom0to1(db, creationDate, now);
         break;
       case 1:
-        migrateFrom1to2(db, now);
+        migrateFrom1to2(db, creationDate, now);
         break;
       case 2:
-        migrateFrom2to3(db, now);
+        migrateFrom2to3(db, creationDate, now);
         break;
       case 3:
-        migrateFrom3to4(db, now);
+        migrateFrom3to4(db, creationDate, now);
         break;
       default:
         import std.format : format;

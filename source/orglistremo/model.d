@@ -22,9 +22,25 @@ struct Root {
   string path;
   long createdAt;
   long lastSync;
-  bool hasLastSync;
   ulong freeSpace = 0;
+  bool hasLastSync = false;
   bool hasFreeSpace = false;
+}
+
+string checkRootNameError(string name) @safe pure nothrow @nogc {
+  if (name.length == 0) {
+    return "Root name cannot be empty.";
+  }
+  foreach (const char c; name) {
+    if (c == ':') {
+      return "Root name cannot contain ':'.";
+    }
+  }
+  return null;
+}
+
+string checkRootPathError(string path) @safe pure nothrow @nogc {
+  return path.length == 0 ? "Root path cannot be empty." : null;
 }
 
 struct RootSummary {
@@ -35,7 +51,7 @@ struct RootSummary {
 }
 
 struct Entry {
-  string fullPath() const {
+  string fullPath() const @safe pure {
     if (rootName.length == 0) {
       return relPath == "." ? "/" : relPath;
     }
@@ -72,21 +88,23 @@ void deriveEntryPath(
   string relPath,
   out string parentPath,
   out string name
-) {
+) @safe pure nothrow @nogc {
   if (relPath == "." || relPath.length == 0) {
     name = ".";
     parentPath = null;
     return;
   }
-  import std.string : lastIndexOf;
-  const slashIdx = relPath.lastIndexOf('/');
-  if (slashIdx == -1) {
-    name = relPath;
-    parentPath = ".";
-  } else {
-    name = relPath[slashIdx + 1 .. $];
-    parentPath = relPath[0 .. slashIdx];
+  size_t i = relPath.length;
+  while (i > 0) {
+    i--;
+    if (relPath[i] == '/') {
+      name = relPath[i + 1 .. $];
+      parentPath = relPath[0 .. i];
+      return;
+    }
   }
+  name = relPath;
+  parentPath = ".";
 }
 
 Entry makeEntry(in EntryParams params) {
@@ -133,7 +151,7 @@ struct EntryStats {
   ulong totalSize = 0;
 }
 
-EntryStats countEntries(in Entry[] entries) {
+EntryStats countEntries(in Entry[] entries) @safe pure nothrow @nogc {
   EntryStats stats;
   foreach (ref e; entries) {
     if (e.isDir) {
@@ -152,7 +170,9 @@ struct DuplicateStats {
   ulong duplicateBytes = 0;
 }
 
-DuplicateStats summarizeDuplicates(in DuplicateGroup[] groups) {
+DuplicateStats summarizeDuplicates(
+  in DuplicateGroup[] groups
+) @safe pure nothrow @nogc {
   DuplicateStats stats;
   stats.groupCount = groups.length;
   foreach (ref g; groups) {
@@ -215,7 +235,12 @@ struct DuplicateGroup {
   Entry[] entries;
 }
 
-DuplicateGroup[] groupDuplicates(in Entry[] entries) {
+/**
+ * Groups consecutive entries that share `(isDir, sha256)`.
+ *
+ * Precondition: `entries` must already be sorted by `(isDir, sha256)`.
+ */
+DuplicateGroup[] groupDuplicates(in Entry[] entries) @safe pure {
   if (entries.length == 0) {
     return null;
   }

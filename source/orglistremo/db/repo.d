@@ -3,13 +3,14 @@ module orglistremo.db.repo;
 import d2sqlite3 : Database, PeekMode, ResultRange, Row, Statement;
 import orglistremo.db.internal.schema : columnExists, tableExists;
 import orglistremo.db.internal.sql :
-  bindNullable, bindSubpath, buildEntrySortSql, buildSubpathSql,
-  buildTypeFilterSql, entrySelectSql, NullableValue, SubpathQuery;
+  bindPatternMatch, bindSubpath, buildEntrySortSql, buildEntryUpsertSql,
+  buildPatternMatchSql, buildSubpathSql, buildTypeFilterSql, entryColumnsSql,
+  entrySelectSql, entryUpsertConflictSql, SubpathQuery;
 import orglistremo.db.transaction : withTransaction;
 import orglistremo.model :
-  deriveEntryPath, DuplicateGroup, emptyHash, Entry, EntryType,
-  groupDuplicates, Root, RootSummary, SortField, TargetSpec;
-import orglistremo.pattern : userPatternToLike;
+  checkRootNameError, checkRootPathError, deriveEntryPath, emptyHash, Entry,
+  EntryType, Root, RootSummary, SortField, TargetSpec;
+import orglistremo.pattern : NamePattern, userPatternToLike;
 import std.array : Appender;
 import std.datetime.systime : Clock;
 import std.typecons : Nullable;
@@ -50,12 +51,7 @@ struct RootRepository {
   }
 
   long addRoot(string name, string path) {
-    import std.algorithm.searching : canFind;
-    import std.exception : enforce;
-
-    enforce!Exception(name.length > 0, "Root name cannot be empty");
-    enforce!Exception(!name.canFind(':'), "Root name cannot contain ':'");
-    enforce!Exception(path.length > 0, "Root path cannot be empty");
+    validateRootFields(name, path);
 
     const now = Clock.currTime.toUnixTime();
     Statement stmt = db.prepare(`
@@ -70,14 +66,7 @@ struct RootRepository {
   }
 
   long insertImportedRoot(in Root srcRoot) {
-    import std.algorithm.searching : canFind;
-    import std.exception : enforce;
-
-    enforce!Exception(srcRoot.name.length > 0, "Root name cannot be empty");
-    enforce!Exception(
-      !srcRoot.name.canFind(':'), "Root name cannot contain ':'"
-    );
-    enforce!Exception(srcRoot.path.length > 0, "Root path cannot be empty");
+    validateRootFields(srcRoot.name, srcRoot.path);
 
     Statement stmt = db.prepare(`
       INSERT INTO roots (name, path, created_at, last_sync, free_space)
@@ -86,20 +75,24 @@ struct RootRepository {
     stmt.bind(1, srcRoot.name);
     stmt.bind(2, srcRoot.path);
     stmt.bind(3, srcRoot.createdAt);
-    bindNullable(
-      stmt, 4, NullableValue!long(srcRoot.hasLastSync, srcRoot.lastSync)
+    stmt.bind(
+      4,
+      srcRoot.hasLastSync
+        ? Nullable!long(srcRoot.lastSync)
+        : Nullable!long.init
     );
-    bindNullable(
-      stmt, 5, NullableValue!ulong(srcRoot.hasFreeSpace, srcRoot.freeSpace)
+    stmt.bind(
+      5,
+      srcRoot.hasFreeSpace
+        ? Nullable!ulong(srcRoot.freeSpace)
+        : Nullable!ulong.init
     );
     stmt.execute();
     return db.lastInsertRowid;
   }
 
   void updateImportedRoot(long targetRootId, in Root srcRoot) {
-    import std.exception : enforce;
-
-    enforce!Exception(srcRoot.path.length > 0, "Root path cannot be empty");
+    validatePath(srcRoot.path);
 
     Statement stmt = db.prepare(`
       UPDATE roots
@@ -107,11 +100,17 @@ struct RootRepository {
       WHERE id = ?;
     `);
     stmt.bind(1, srcRoot.path);
-    bindNullable(
-      stmt, 2, NullableValue!long(srcRoot.hasLastSync, srcRoot.lastSync)
+    stmt.bind(
+      2,
+      srcRoot.hasLastSync
+        ? Nullable!long(srcRoot.lastSync)
+        : Nullable!long.init
     );
-    bindNullable(
-      stmt, 3, NullableValue!ulong(srcRoot.hasFreeSpace, srcRoot.freeSpace)
+    stmt.bind(
+      3,
+      srcRoot.hasFreeSpace
+        ? Nullable!ulong(srcRoot.freeSpace)
+        : Nullable!ulong.init
     );
     stmt.bind(4, targetRootId);
     stmt.execute();
@@ -125,10 +124,7 @@ struct RootRepository {
   }
 
   bool setPath(string name, string newPath) {
-    import std.exception : enforce;
-
-    enforce!Exception(name.length > 0, "Root name cannot be empty");
-    enforce!Exception(newPath.length > 0, "New path cannot be empty");
+    validateRootFields(name, newPath);
     Statement stmt = db.prepare("UPDATE roots SET path = ? WHERE name = ?;");
     stmt.bind(1, newPath);
     stmt.bind(2, name);
@@ -182,21 +178,11 @@ struct RootRepository {
   }
 
   Root[] findByPattern(string pattern) {
-    return selectRoots(
-      "WHERE name LIKE ? ESCAPE '\\' ORDER BY name",
-      (ref Statement stmt) {
-        stmt.bind(1, userPatternToLike(pattern));
-      }
-    );
+    return findByNamePattern(NamePattern(pattern, false));
   }
 
   Root[] findByGlob(string pattern) {
-    return selectRoots(
-      "WHERE name GLOB ? ORDER BY name",
-      (ref Statement stmt) {
-        stmt.bind(1, pattern);
-      }
-    );
+    return findByNamePattern(NamePattern(pattern, true));
   }
 
   RootSummary[] listRoots(string pattern = null) {
@@ -220,13 +206,14 @@ struct RootRepository {
     `, freeCol);
 
     if (pattern.length > 0) {
-      sql ~= " WHERE r.name LIKE ? ESCAPE '\\'";
+      sql ~= " WHERE " ~ buildPatternMatchSql("r.name", false);
     }
     sql ~= " GROUP BY r.id ORDER BY r.name;";
 
     Statement stmt = db.prepare(sql);
     if (pattern.length > 0) {
-      stmt.bind(1, userPatternToLike(pattern));
+      int idx = 1;
+      bindPatternMatch(stmt, idx, NamePattern(pattern, false));
     }
     Appender!(RootSummary[]) summaries;
     ResultRange results = stmt.execute();
@@ -305,6 +292,30 @@ private:
     unknown,
     absent,
     present
+  }
+
+  static void validateRootFields(string name, string path) {
+    import std.exception : enforce;
+
+    const string nameErr = checkRootNameError(name);
+    enforce!Exception(nameErr is null, nameErr);
+    validatePath(path);
+  }
+
+  static void validatePath(string path) {
+    import std.exception : enforce;
+
+    const string pathErr = checkRootPathError(path);
+    enforce!Exception(pathErr is null, pathErr);
+  }
+
+  Root[] findByNamePattern(in NamePattern pat) {
+    const string whereSql = "WHERE " ~
+      buildPatternMatchSql("name", pat.useGlob) ~ " ORDER BY name";
+    return selectRoots(whereSql, (ref Statement stmt) {
+      int idx = 1;
+      bindPatternMatch(stmt, idx, pat);
+    });
   }
 
   Root[] selectRoots(
@@ -439,15 +450,6 @@ struct EntryRepository {
     return paths;
   }
 
-  void replaceRootEntries(long rootId, in Entry[] entries) {
-    Statement delStmt = db.prepare("DELETE FROM entries WHERE root_id = ?;");
-    delStmt.bind(1, rootId);
-    delStmt.execute();
-    if (entries.length > 0) {
-      upsertEntries(rootId, entries);
-    }
-  }
-
   void clearRootEntries(long rootId) {
     Statement delStmt = db.prepare("DELETE FROM entries WHERE root_id = ?;");
     delStmt.bind(1, rootId);
@@ -489,18 +491,9 @@ struct EntryRepository {
     }
     ensureStagingTable();
     withTransaction(db, {
-      Statement stmt = db.prepare(`
-        INSERT INTO temp.sync_staged_entries (
-          root_id, rel_path, parent_path, name, is_dir, size, mtime, sha256
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(root_id, rel_path) DO UPDATE SET
-          parent_path = excluded.parent_path,
-          name = excluded.name,
-          is_dir = excluded.is_dir,
-          size = excluded.size,
-          mtime = excluded.mtime,
-          sha256 = excluded.sha256;
-      `);
+      Statement stmt = db.prepare(
+        buildEntryUpsertSql("temp.sync_staged_entries")
+      );
       bindAndExecuteEntryBatch(stmt, rootId, batch);
     });
   }
@@ -585,33 +578,15 @@ struct EntryRepository {
     string rootPattern,
     in ListEntriesFilter filter = ListEntriesFilter.init
   ) {
-    const string whereRoot = filter.useGlob
-      ? "WHERE r.name GLOB ?"
-      : "WHERE r.name LIKE ? ESCAPE '\\'";
+    const NamePattern pat = NamePattern(rootPattern, filter.useGlob);
+    const string whereRoot = "WHERE " ~
+      buildPatternMatchSql("r.name", pat.useGlob);
     return queryEntries(
       EntryQuerySpec(whereRoot, filter, true),
       (ref Statement stmt, ref int idx) {
-        if (filter.useGlob) {
-          stmt.bind(idx++, rootPattern);
-        } else {
-          stmt.bind(idx++, userPatternToLike(rootPattern));
-        }
+        bindPatternMatch(stmt, idx, pat);
       }
     );
-  }
-
-  Entry[] listEntries(
-    long rootId,
-    in ListEntriesFilter filter = ListEntriesFilter.init
-  ) {
-    return listEntriesByRootId(rootId, filter);
-  }
-
-  Entry[] listEntries(
-    string rootPattern,
-    in ListEntriesFilter filter = ListEntriesFilter.init
-  ) {
-    return listEntriesByPattern(rootPattern, filter);
   }
 
   Entry[] listDuplicates(in HashQueryFilter filter = HashQueryFilter.init) {
@@ -620,10 +595,6 @@ struct EntryRepository {
 
   Entry[] listUnique(in HashQueryFilter filter = HashQueryFilter.init) {
     return queryGroupedEntries(filter, "COUNT(*) = 1");
-  }
-
-  static DuplicateGroup[] groupDuplicates(in Entry[] entries) {
-    return .groupDuplicates(entries);
   }
 
 private:
@@ -643,39 +614,18 @@ private:
   }
 
   void upsertFromStaging(long rootId) {
-    Statement upsertStmt = db.prepare(`
-      INSERT INTO entries (
-        root_id, rel_path, parent_path, name, is_dir, size, mtime, sha256
-      )
-      SELECT
-        root_id, rel_path, parent_path, name, is_dir, size, mtime, sha256
-      FROM temp.sync_staged_entries
-      WHERE root_id = ?
-      ON CONFLICT(root_id, rel_path) DO UPDATE SET
-        parent_path = excluded.parent_path,
-        name = excluded.name,
-        is_dir = excluded.is_dir,
-        size = excluded.size,
-        mtime = excluded.mtime,
-        sha256 = excluded.sha256;
-    `);
+    Statement upsertStmt = db.prepare(
+      "INSERT INTO entries (" ~ entryColumnsSql ~ ") " ~
+      "SELECT " ~ entryColumnsSql ~ " " ~
+      "FROM temp.sync_staged_entries WHERE root_id = ? " ~
+      entryUpsertConflictSql
+    );
     upsertStmt.bind(1, rootId);
     upsertStmt.execute();
   }
 
   void upsertEntries(long rootId, in Entry[] newEntries) {
-    Statement upsertStmt = db.prepare(`
-      INSERT INTO entries (
-        root_id, rel_path, parent_path, name, is_dir, size, mtime, sha256
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(root_id, rel_path) DO UPDATE SET
-        parent_path = excluded.parent_path,
-        name = excluded.name,
-        is_dir = excluded.is_dir,
-        size = excluded.size,
-        mtime = excluded.mtime,
-        sha256 = excluded.sha256;
-    `);
+    Statement upsertStmt = db.prepare(buildEntryUpsertSql("entries"));
     bindAndExecuteEntryBatch(upsertStmt, rootId, newEntries);
   }
 
@@ -688,13 +638,11 @@ private:
       stmt.reset();
       stmt.bind(1, rootId);
       stmt.bind(2, e.relPath);
-      bindNullable(
-        stmt,
+      stmt.bind(
         3,
-        NullableValue!string(
-          e.parentPath !is null && e.parentPath.length > 0,
-          e.parentPath
-        )
+        (e.parentPath !is null && e.parentPath.length > 0)
+          ? Nullable!string(e.parentPath)
+          : Nullable!string.init
       );
       stmt.bind(4, e.name);
       stmt.bind(5, e.isDir ? 1 : 0);
@@ -811,9 +759,7 @@ private:
     bool useGlob,
     in SqlTablePrefixes pfx
   ) {
-    string s = useGlob
-      ? (pfx.rootPrefix ~ "name GLOB ?")
-      : (pfx.rootPrefix ~ "name LIKE ? ESCAPE '\\'");
+    string s = buildPatternMatchSql(pfx.rootPrefix ~ "name", useGlob);
     if (target.hasSubpath && target.subpath.length > 0) {
       const sq = SubpathQuery(target.subpath, useGlob);
       s ~= " AND " ~ buildSubpathSql(sq, pfx.entryPrefix);
@@ -841,11 +787,9 @@ private:
     ref int idx,
     in TargetBindParams params
   ) {
-    if (params.useGlob) {
-      stmt.bind(idx++, params.target.rootName);
-    } else {
-      stmt.bind(idx++, userPatternToLike(params.target.rootName));
-    }
+    bindPatternMatch(
+      stmt, idx, NamePattern(params.target.rootName, params.useGlob)
+    );
     if (params.target.hasSubpath && params.target.subpath.length > 0) {
       const sq = SubpathQuery(params.target.subpath, params.useGlob);
       bindSubpath(stmt, idx, sq);
@@ -906,6 +850,7 @@ string copyHash(Row row, size_t index) {
 
 unittest {
   import orglistremo.db.connection : openDatabase;
+  import orglistremo.model : groupDuplicates;
 
   Database db = openDatabase(":memory:");
   RootRepository rootRepo = RootRepository(db);
@@ -952,7 +897,7 @@ unittest {
   assert(dupsAll.length == 2);
   assert(dupsAll[0].sha256 == "hash_dup");
 
-  const groups = entryRepo.groupDuplicates(dupsAll);
+  const groups = groupDuplicates(dupsAll);
   assert(groups.length == 1);
   assert(groups[0].entries.length == 2);
 
@@ -1018,7 +963,7 @@ unittest {
   assert(!dupsZeroAll[1].isDir);
 
   // Verify groupDuplicates groups correctly
-  const zeroGroups = entryRepo.groupDuplicates(dupsZeroAll);
+  const zeroGroups = groupDuplicates(dupsZeroAll);
   assert(zeroGroups.length == 1);
   assert(zeroGroups[0].entries.length == 2);
   assert(!zeroGroups[0].isDir);

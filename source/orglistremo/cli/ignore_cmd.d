@@ -23,19 +23,13 @@ int handleIgnoreCommand(
     return 1;
   }
 
-  const string rootPattern = args[1];
-  if (rootPattern.length == 0) {
-    stderr.writeln("Error: Root name pattern cannot be empty.");
-    return 1;
-  }
-
   if (args.length == 3 && !requireWritable(ctx)) {
     return 1;
   }
 
   RootRepository rootRepo = RootRepository(ctx.db);
   Root[] matched;
-  if (!resolveRoots(rootRepo, rootPattern, matched)) {
+  if (!resolveIgnoreTargets(rootRepo, args[1], matched)) {
     return 1;
   }
 
@@ -57,19 +51,13 @@ int handleIgnoreDeleteCommand(
     return 1;
   }
 
-  const string rootPattern = args[1];
-  if (rootPattern.length == 0) {
-    stderr.writeln("Error: Root name pattern cannot be empty.");
-    return 1;
-  }
-
   if (!requireWritable(ctx)) {
     return 1;
   }
 
   RootRepository rootRepo = RootRepository(ctx.db);
   Root[] matched;
-  if (!resolveRoots(rootRepo, rootPattern, matched)) {
+  if (!resolveIgnoreTargets(rootRepo, args[1], matched)) {
     return 1;
   }
 
@@ -96,8 +84,8 @@ void printIgnoreLists(
 }
 
 struct IgnoreUpdateRequest {
-  Root[] roots;
-  string[] patterns;
+  const(Root)[] roots;
+  const(string)[] patterns;
 }
 
 void applyIgnoreUpdate(
@@ -152,6 +140,18 @@ void deleteIgnoreLists(
 
 private:
 
+bool resolveIgnoreTargets(
+  ref RootRepository rootRepo,
+  string rootPattern,
+  out Root[] matched
+) {
+  if (rootPattern.length == 0) {
+    stderr.writeln("Error: Root name pattern cannot be empty.");
+    return false;
+  }
+  return resolveRoots(rootRepo, rootPattern, matched);
+}
+
 int applyIgnoreListFile(
   ref RootRepository rootRepo,
   in Root[] matched,
@@ -161,7 +161,7 @@ int applyIgnoreListFile(
   if (!readIgnoreFile(filePath, patterns)) {
     return 1;
   }
-  applyIgnoreUpdate(rootRepo, IgnoreUpdateRequest(matched.dup, patterns));
+  applyIgnoreUpdate(rootRepo, IgnoreUpdateRequest(matched, patterns));
   return 0;
 }
 

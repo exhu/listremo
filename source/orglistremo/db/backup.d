@@ -2,6 +2,7 @@ module orglistremo.db.backup;
 
 import d2sqlite3 : Database;
 import orglistremo.config : ensureDbDirectory;
+import orglistremo.db.transaction : withQueryOnlyDisabled;
 
 package(orglistremo):
 
@@ -31,18 +32,9 @@ void writeDatabaseBackup(ref Database db, string backupPath) {
     remove(backupPath);
   }
 
-  const bool isQueryOnly =
-    db.execute("PRAGMA query_only;").oneValue!int != 0;
-  if (isQueryOnly) {
-    db.execute("PRAGMA query_only = OFF;");
-  }
-  scope (exit) {
-    if (isQueryOnly) {
-      db.execute("PRAGMA query_only = ON;");
-    }
-  }
-
-  db.execute("VACUUM INTO ?;", backupPath);
+  withQueryOnlyDisabled(db, true, {
+    db.execute("VACUUM INTO ?;", backupPath);
+  });
 }
 
 unittest {

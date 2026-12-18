@@ -54,21 +54,21 @@ bool isPidAlive(int pid) {
  *   path = Path to a file or directory on the filesystem.
  *
  * Returns:
- *   Nullable!long containing available bytes, or null if query failed or
+ *   Nullable!ulong containing available bytes, or null if query failed or
  *   unsupported on the target platform.
  */
-Nullable!long getDeviceFreeSpace(string path) {
+Nullable!ulong getDeviceFreeSpace(string path) {
   version (Posix) {
     import core.sys.posix.sys.statvfs : statvfs, statvfs_t;
     import std.string : toStringz;
 
     statvfs_t st;
     if (statvfs(path.toStringz, &st) != 0) {
-      return Nullable!long.init;
+      return Nullable!ulong.init;
     }
     const ulong blockSize = st.f_frsize ? st.f_frsize : st.f_bsize;
     const ulong freeBytes = cast(ulong) st.f_bavail * blockSize;
-    return Nullable!long(cast(long) freeBytes);
+    return Nullable!ulong(freeBytes);
   } else version (Windows) {
     import core.sys.windows.winbase : GetDiskFreeSpaceExW;
     import core.sys.windows.winnt : ULARGE_INTEGER;
@@ -76,11 +76,11 @@ Nullable!long getDeviceFreeSpace(string path) {
 
     ULARGE_INTEGER freeBytes;
     if (GetDiskFreeSpaceExW(path.toUTF16z, &freeBytes, null, null) == 0) {
-      return Nullable!long.init;
+      return Nullable!ulong.init;
     }
-    return Nullable!long(cast(long) freeBytes.QuadPart);
+    return Nullable!ulong(freeBytes.QuadPart);
   } else {
-    return Nullable!long.init;
+    return Nullable!ulong.init;
   }
 }
 

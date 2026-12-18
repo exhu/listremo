@@ -23,13 +23,14 @@ Database openDatabase(string dbPath, uint busyTimeoutMs = 60_000) {
 }
 
 Database openWorkerDatabase(string dbPath, uint busyTimeoutMs = 60_000) {
-  import std.format : format;
-
-  assert(dbPath.length > 0, "dbPath cannot be empty");
-  Database db = Database(dbPath);
-  db.execute("PRAGMA foreign_keys = ON;");
-  db.execute(format("PRAGMA busy_timeout = %d;", busyTimeoutMs));
+  Database db = openRawConnection(dbPath, busyTimeoutMs);
   db.execute("PRAGMA synchronous = NORMAL;");
+  return db;
+}
+
+Database openReadOnlyDatabase(string dbPath, uint busyTimeoutMs = 60_000) {
+  Database db = openRawConnection(dbPath, busyTimeoutMs);
+  db.execute("PRAGMA query_only = ON;");
   return db;
 }
 
@@ -40,10 +41,7 @@ DbOpenResult openDatabaseChecked(
   assert(dbPath.length > 0, "dbPath cannot be empty");
   ensureDbDirectory(dbPath);
 
-  Database db = Database(dbPath);
-  db.execute("PRAGMA foreign_keys = ON;");
-  import std.format : format;
-  db.execute(format("PRAGMA busy_timeout = %d;", busyTimeoutMs));
+  Database db = openRawConnection(dbPath, busyTimeoutMs);
 
   if (!hasExistingTables(db)) {
     applyWritePragmas(db);
@@ -79,6 +77,16 @@ int readDbSchemaVersion(ref Database db) {
 }
 
 private:
+
+Database openRawConnection(string dbPath, uint busyTimeoutMs) {
+  import std.format : format;
+
+  assert(dbPath.length > 0, "dbPath cannot be empty");
+  Database db = Database(dbPath);
+  db.execute("PRAGMA foreign_keys = ON;");
+  db.execute(format("PRAGMA busy_timeout = %d;", busyTimeoutMs));
+  return db;
+}
 
 bool hasExistingTables(ref Database db) {
   Statement stmt = db.prepare(`

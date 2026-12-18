@@ -3,8 +3,8 @@ module orglistremo.db.internal.sql;
 import d2sqlite3 : Statement;
 import orglistremo.model : EntryType, SortField;
 import orglistremo.pattern :
-  escapeLikeLiteral, hasGlobWildcard, hasPatternWildcard, isWildcard,
-  unescapePatternEscapes, userPatternToLike;
+  escapeLikeLiteral, isWildcard, NamePattern, unescapePatternEscapes,
+  userPatternToLike;
 
 package(orglistremo):
 
@@ -16,24 +16,42 @@ enum entrySelectSql = `
   JOIN roots r ON r.id = e.root_id
 `;
 
-struct NullableValue(T) {
-  bool hasValue;
-  T value;
+enum entryColumnsSql =
+  "root_id, rel_path, parent_path, name, is_dir, size, mtime, sha256";
+
+enum entryUpsertConflictSql = `
+  ON CONFLICT(root_id, rel_path) DO UPDATE SET
+    parent_path = excluded.parent_path,
+    name = excluded.name,
+    is_dir = excluded.is_dir,
+    size = excluded.size,
+    mtime = excluded.mtime,
+    sha256 = excluded.sha256;
+`;
+
+string buildEntryUpsertSql(string tableName) @safe pure {
+  return "INSERT INTO " ~ tableName ~ " (" ~ entryColumnsSql ~ ") " ~
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?) " ~ entryUpsertConflictSql;
 }
 
-void bindNullable(T)(
+string buildPatternMatchSql(string column, bool useGlob) @safe pure {
+  return useGlob
+    ? (column ~ " GLOB ?")
+    : (column ~ " LIKE ? ESCAPE '\\'");
+}
+
+void bindPatternMatch(
   ref Statement stmt,
-  int index,
-  in NullableValue!T opt
+  ref int idx,
+  in NamePattern pat
 ) {
-  if (opt.hasValue) {
-    stmt.bind(index, opt.value);
-  } else {
-    stmt.bind(index, null);
-  }
+  stmt.bind(idx++, pat.toSqlPattern());
 }
 
-string buildTypeFilterSql(EntryType typeFilter, string entryPrefix) {
+string buildTypeFilterSql(
+  EntryType typeFilter,
+  string entryPrefix
+) @safe pure {
   if (typeFilter == EntryType.file) {
     return " AND " ~ entryPrefix ~ "is_dir = 0";
   }
@@ -48,25 +66,18 @@ struct SubpathQuery {
   bool useGlob;
 }
 
-string buildSubpathSql(in SubpathQuery query, string entryPrefix) {
-  const isPattern = query.useGlob
-    ? hasGlobWildcard(query.subpath)
-    : hasPatternWildcard(query.subpath);
-  if (query.useGlob) {
-    if (isPattern) {
-      return entryPrefix ~ "rel_path GLOB ?";
-    }
-    return "(" ~ entryPrefix ~ "rel_path = ? OR " ~
-      entryPrefix ~ "rel_path GLOB ?)";
+string buildSubpathSql(in SubpathQuery query, string entryPrefix) @safe pure {
+  const bool pattern = isWildcard(query.subpath, query.useGlob);
+  const string matchExpr = buildPatternMatchSql(
+    entryPrefix ~ "rel_path", query.useGlob
+  );
+  if (pattern) {
+    return matchExpr;
   }
-  if (isPattern) {
-    return entryPrefix ~ "rel_path LIKE ? ESCAPE '\\'";
-  }
-  return "(" ~ entryPrefix ~ "rel_path = ? OR " ~
-    entryPrefix ~ "rel_path LIKE ? ESCAPE '\\')";
+  return "(" ~ entryPrefix ~ "rel_path = ? OR " ~ matchExpr ~ ")";
 }
 
-string buildEntrySortSql(SortField sort, bool includeRootName) {
+string buildEntrySortSql(SortField sort, bool includeRootName) @safe pure {
   const string rootOrder = includeRootName ? "r.name ASC, " : "";
   switch (sort) {
     case SortField.size:
@@ -84,19 +95,19 @@ void bindSubpath(
   ref int idx,
   in SubpathQuery query
 ) {
-  const isPattern = isWildcard(query.subpath, query.useGlob);
+  const bool pattern = isWildcard(query.subpath, query.useGlob);
   if (query.useGlob) {
-    if (isPattern) {
+    if (pattern) {
       stmt.bind(idx++, query.subpath);
     } else {
       stmt.bind(idx++, query.subpath);
       stmt.bind(idx++, query.subpath ~ "/*");
     }
   } else {
-    if (isPattern) {
+    if (pattern) {
       stmt.bind(idx++, userPatternToLike(query.subpath));
     } else {
-      const unescaped = unescapePatternEscapes(query.subpath);
+      const string unescaped = unescapePatternEscapes(query.subpath);
       stmt.bind(idx++, unescaped);
       stmt.bind(idx++, escapeLikeLiteral(unescaped) ~ "/%");
     }

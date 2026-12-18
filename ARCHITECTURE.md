@@ -81,8 +81,9 @@
   Paths stored in the database are normalized relative paths with forward
   slashes and no leading slash.
 - Dependency Layering: CLI modules depend on `sync`, `db`, and `output`. `db`
-  and `sync` do not depend on `cli`. Output formats depend only on `model` and
-  `output/options.d`.
+  and `sync` do not depend on `cli`. Output formats depend on `model`,
+  `output/options.d`, `output/units.d`, and internal/progress helpers
+  (`sync/progress.d`, `internal/os.d`, `internal/assets.d`).
 - Error Handling: CLI commands trap expected exceptions, report errors to
   `stderr`, and return non-zero exit codes. Rollback handlers (`scope(failure)`)
   clean up locks and staging tables.

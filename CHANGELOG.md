@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.18.3
+
+- Consolidated SQLite connection setup (`openReadOnlyDatabase` in
+  `db/connection.d`) and `PRAGMA query_only` toggling (`withQueryOnlyDisabled`
+  in `db/transaction.d`), removing raw pragma calls from `cli/import_cmd.d`.
+- Deduplicated entry UPSERT SQL and LIKE/GLOB pattern matching in
+  `db/internal/sql.d` using `NamePattern`, switched nullable bindings to native
+  `std.typecons.Nullable!T`, validated table identifiers in `columnExists`, and
+  removed unused repository helpers (`replaceRootEntries`, `listEntries`
+  overloads, `EntryRepository.groupDuplicates`) and `TempDir.create`.
+- Deduplicated root name/path validation in `model.d`, `summarizeDuplicates` in
+  `output/console.d`, `formatFreeSpace`/`formatEntryType` in `output/units.d`,
+  HTML page header and directory rendering in `output/html.d`, sort/query
+  helpers in `cli/query_cmd.d`, target resolution in `cli/sync_cmd.d` and
+  `cli/ignore_cmd.d`, `parseChoice!OutputFormat` in `app.d`, and unified
+  `SyncLockInfo`/`LockRequest` in `db/repo_locks.d`.
+- Switched `parseChoice` to CTFE + `__traits(identifier)`, annotated pure
+  helpers with `@safe pure nothrow @nogc`, changed `getDeviceFreeSpace` to
+  `Nullable!ulong`, rewrote `formatTimestamp` using `SysTime` fields directly,
+  reordered `Root` booleans for tighter alignment, and fixed remaining
+  `codestyle.md` visibility and scoped-import items.
+
 ## 0.18.2
 
 - Reduced per-row GC allocations in `db/repo.d` by using `PeekMode.slice` with

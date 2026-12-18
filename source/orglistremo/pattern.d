@@ -5,11 +5,11 @@ package(orglistremo):
 import std.array : appender, Appender;
 
 struct NamePattern {
-  bool isWildcard() const {
+  bool isWildcard() const @safe pure nothrow @nogc {
     return .isWildcard(text, useGlob);
   }
 
-  string toSqlPattern() const {
+  string toSqlPattern() const @safe pure {
     if (useGlob) {
       return text;
     }
@@ -20,7 +20,7 @@ struct NamePattern {
   bool useGlob = false;
 }
 
-bool hasPatternWildcard(string s) {
+bool hasPatternWildcard(string s) @safe pure nothrow @nogc {
   size_t backslashes = 0;
   foreach (c; s) {
     if (c == '\\') {
@@ -35,7 +35,7 @@ bool hasPatternWildcard(string s) {
   return false;
 }
 
-bool hasGlobWildcard(string s) {
+bool hasGlobWildcard(string s) @safe pure nothrow @nogc {
   foreach (c; s) {
     if (c == '*' || c == '?' || c == '[') {
       return true;
@@ -44,11 +44,11 @@ bool hasGlobWildcard(string s) {
   return false;
 }
 
-bool isWildcard(string s, bool useGlob) {
+bool isWildcard(string s, bool useGlob) @safe pure nothrow @nogc {
   return useGlob ? hasGlobWildcard(s) : hasPatternWildcard(s);
 }
 
-string unescapePatternEscapes(string s) {
+string unescapePatternEscapes(string s) @safe pure {
   bool hasEscape = false;
   size_t i = 0;
   while (i + 1 < s.length) {
@@ -78,7 +78,7 @@ string unescapePatternEscapes(string s) {
   return app.data;
 }
 
-string userPatternToLike(string s) {
+string userPatternToLike(string s) @safe pure {
   bool needsEscape = false;
   foreach (c; s) {
     if (c == '_' || c == '\\') {
@@ -115,7 +115,7 @@ string userPatternToLike(string s) {
   return app.data;
 }
 
-string escapeLikeLiteral(string s) {
+string escapeLikeLiteral(string s) @safe pure {
   bool needsEscape = false;
   foreach (c; s) {
     if (c == '%' || c == '_' || c == '\\') {

@@ -20,10 +20,13 @@ bool columnExists(
   string tableName,
   string columnName
 ) {
+  import std.exception : enforce;
   import std.format : format;
 
+  enforce!Exception(isValidSqlIdentifier(tableName), "Invalid SQL identifier");
+
   Statement stmt = db.prepare(
-    format("PRAGMA table_info(%s);", tableName)
+    format(`PRAGMA table_info("%s");`, tableName)
   );
   ResultRange results = stmt.execute();
   foreach (Row row; results) {
@@ -32,4 +35,22 @@ bool columnExists(
     }
   }
   return false;
+}
+
+private:
+
+bool isValidSqlIdentifier(string name) @safe pure nothrow @nogc {
+  if (name.length == 0) {
+    return false;
+  }
+  foreach (const char c; name) {
+    const bool ok = (c >= 'a' && c <= 'z')
+      || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9')
+      || c == '_';
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
 }

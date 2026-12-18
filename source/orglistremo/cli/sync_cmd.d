@@ -257,14 +257,7 @@ bool resolveSyncTargets(
       toSync = rootRepo.findByPattern("%");
       return true;
     }
-    toSync = rootRepo.findByPattern(syncArgs.targetRoot);
-    if (toSync.length == 0) {
-      stderr.writefln(
-        "Error: No roots match pattern '%s'.", syncArgs.targetRoot
-      );
-      return false;
-    }
-    return true;
+    return resolveRoots(rootRepo, syncArgs.targetRoot, toSync);
   }
 
   if (!resolveRoots(rootRepo, syncArgs.targetRoot, toSync)) {

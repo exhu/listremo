@@ -17,35 +17,35 @@ enum ColorMode {
 }
 
 struct Styler {
-  string wrap(string text, string code) const {
+  string wrap(string text, string code) const @safe pure nothrow {
     return enabled ? "\033[" ~ code ~ "m" ~ text ~ "\033[0m" : text;
   }
 
-  string bold(string s) const {
+  string bold(string s) const @safe pure nothrow {
     return wrap(s, "1");
   }
 
-  string header(string s) const {
+  string header(string s) const @safe pure nothrow {
     return wrap(s, "1;36");
   }
 
-  string root(string s) const {
+  string root(string s) const @safe pure nothrow {
     return wrap(s, "1;35");
   }
 
-  string dir(string s) const {
+  string dir(string s) const @safe pure nothrow {
     return wrap(s, "1;34");
   }
 
-  string size(string s) const {
+  string size(string s) const @safe pure nothrow {
     return wrap(s, "33");
   }
 
-  string hash(string s) const {
+  string hash(string s) const @safe pure nothrow {
     return wrap(s, "2;37");
   }
 
-  string date(string s) const {
+  string date(string s) const @safe pure nothrow {
     return wrap(s, "32");
   }
 

@@ -6,6 +6,8 @@ import std.digest : LetterCase, toHexString;
 import std.digest.sha : SHA256;
 import std.stdio : File;
 
+package(orglistremo):
+
 struct ChildRecord {
   string name;
   bool isDir;

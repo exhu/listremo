@@ -11,6 +11,8 @@ import orglistremo.output.html :
 import orglistremo.output.options : OutputFormat, OutputOptions;
 import std.stdio : File, stdout;
 
+package(orglistremo):
+
 void outputRoots(
   in RootSummary[] roots,
   in OutputOptions options,
@@ -88,7 +90,7 @@ unittest {
   import orglistremo.model : Root;
   import std.algorithm.searching : canFind;
 
-  Root r = Root(1, "r1", "/mnt/r1", 1000, 1700000000, true, 1024, true);
+  Root r = Root(1, "r1", "/mnt/r1", 1000, 1700000000, 1024, true, true);
   RootSummary[] roots = [RootSummary(r, 1, 0, 10)];
   Entry e = Entry(1, 1, "r1", "a.txt", ".", "a.txt", false, 10, 100, "h");
   DuplicateGroup dg = DuplicateGroup("h", 10, false, [e, e]);

@@ -4,11 +4,27 @@ import core.time : Duration;
 import orglistremo.model : emptyHash;
 import std.format : format;
 
-string formatHash(string h, bool fullHash) {
+package(orglistremo):
+
+string formatHash(string h, bool fullHash) @safe pure nothrow @nogc {
   if (fullHash || h == emptyHash || h.length <= 12) {
     return h;
   }
   return h[0 .. 12];
+}
+
+string formatEntryType(
+  bool isDir,
+  bool shortForm = false
+) @safe pure nothrow @nogc {
+  if (shortForm) {
+    return isDir ? "D" : "F";
+  }
+  return isDir ? "DIR" : "FILE";
+}
+
+string formatFreeSpace(ulong bytes, bool hasFreeSpace) {
+  return hasFreeSpace ? formatSizeHuman(bytes) : "-";
 }
 
 string formatSizeHuman(ulong bytes) {
@@ -69,20 +85,17 @@ private:
 string formatTimestamp(long ts, char dateTimeSeparator) {
   import std.datetime.systime : SysTime;
 
-  const s = SysTime.fromUnixTime(ts).toISOString();
-  if (s.length >= 15) {
-    return format(
-      "%s-%s-%s%c%s:%s:%s",
-      s[0 .. 4],
-      s[4 .. 6],
-      s[6 .. 8],
-      dateTimeSeparator,
-      s[9 .. 11],
-      s[11 .. 13],
-      s[13 .. 15]
-    );
-  }
-  return s;
+  const SysTime st = SysTime.fromUnixTime(ts);
+  return format(
+    "%04d-%02d-%02d%c%02d:%02d:%02d",
+    st.year,
+    cast(int) st.month,
+    st.day,
+    dateTimeSeparator,
+    st.hour,
+    st.minute,
+    st.second
+  );
 }
 
 unittest {
@@ -117,4 +130,10 @@ unittest {
     == "e3b0c44298fc");
   assert(formatHash("e3b0c44298fc1c149afbf4c8996fb924", true)
     == "e3b0c44298fc1c149afbf4c8996fb924");
+  assert(formatEntryType(true) == "DIR");
+  assert(formatEntryType(false) == "FILE");
+  assert(formatEntryType(true, true) == "D");
+  assert(formatEntryType(false, true) == "F");
+  assert(formatFreeSpace(0, false) == "-");
+  assert(formatFreeSpace(1024, true) == "1.00 KiB");
 }

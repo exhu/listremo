@@ -56,7 +56,7 @@ bool resolveRoots(
 }
 
 struct MultiRootQuery {
-  string[] patterns;
+  const(string)[] patterns;
   RootLookupOptions opts;
 }
 
@@ -95,7 +95,7 @@ bool resolveRoots(
   out Root[] matched
 ) {
   return resolveRoots(
-    rootRepo, MultiRootQuery(patterns.dup, RootLookupOptions.init), matched
+    rootRepo, MultiRootQuery(patterns, RootLookupOptions.init), matched
   );
 }
 
