@@ -8,17 +8,17 @@ import orglistremo.db.transaction : withQueryOnlyDisabled, withTransaction;
 import std.datetime.systime : Clock;
 import std.typecons : Nullable;
 
+void applyWritePragmas(ref Database db) {
+  db.execute("PRAGMA journal_mode = WAL;");
+  db.execute("PRAGMA synchronous = NORMAL;");
+}
+
 package(orglistremo):
 
 struct VersionRow {
   int targetVersion;
   long creationDate;
   long modificationDate;
-}
-
-void applyWritePragmas(ref Database db) {
-  db.execute("PRAGMA journal_mode = WAL;");
-  db.execute("PRAGMA synchronous = NORMAL;");
 }
 
 void migrateDatabase(ref Database db, int fromVersion) {

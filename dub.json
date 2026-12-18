@@ -18,13 +18,26 @@
       "name": "application",
       "targetType": "executable",
       "targetName": "listremo",
-      "mainSourceFile": "source/orglistremo/app.d"
+      "mainSourceFile": "source/orglistremo/app.d",
+      "excludedSourceFiles": [
+        "source/orglistremo/thumb/app.d"
+      ]
+    },
+    {
+      "name": "thumb",
+      "targetType": "executable",
+      "targetName": "listremo-thumb",
+      "mainSourceFile": "source/orglistremo/thumb/app.d",
+      "excludedSourceFiles": [
+        "source/orglistremo/app.d"
+      ]
     },
     {
       "name": "unittest",
       "targetType": "library",
       "sourceFiles": [
-        "source/orglistremo/app.d"
+        "source/orglistremo/app.d",
+        "source/orglistremo/thumb/app.d"
       ]
     }
   ]

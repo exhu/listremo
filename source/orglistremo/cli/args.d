@@ -2,8 +2,6 @@ module orglistremo.cli.args;
 
 import std.stdio : stderr, writefln;
 
-package(orglistremo):
-
 bool isFlag(string s) @safe pure nothrow @nogc {
   return s.length > 0 && s[0] == '-';
 }

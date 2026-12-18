@@ -6,8 +6,6 @@ import orglistremo.db.schema_version : schemaVersion;
 import orglistremo.output.options : info, OutputOptions;
 import std.stdio : stderr, stdout, writefln;
 
-package(orglistremo):
-
 struct DbContext {
   Database db;
   string dbPath;

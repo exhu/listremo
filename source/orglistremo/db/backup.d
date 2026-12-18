@@ -4,8 +4,6 @@ import d2sqlite3 : Database;
 import orglistremo.config : ensureDbDirectory;
 import orglistremo.db.transaction : withQueryOnlyDisabled;
 
-package(orglistremo):
-
 string proposeBackupPath(string dbPath) {
   import std.algorithm.searching : endsWith;
   import std.file : exists;

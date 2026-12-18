@@ -47,6 +47,11 @@
   - `os.d`: Platform OS abstractions (free disk space, hostname, PID alive).
   - `testutil.d`: Unittest helpers and collision-free temporary directories.
 - `assets/orglistremo/`: External CSS and JS assets embedded at compile time.
+- `source/orglistremo/thumb/`: Standalone `listremo-thumb` companion CLI
+  (built via `dub build -c thumb`). Opens `listremo.db` read-only, stores
+  thumbnails in a separate `thumbs.db` (plus optional sharded `thumbs_data/`),
+  and encodes via external `ffmpeg` workers (`generate`, `prune`, `status`,
+  `export`, `migrate`).
 
 ## 3. Core Data & Execution Flow
 - Catalog Queries (`list`, `duplicates`, `unique`):
@@ -93,6 +98,8 @@
   `dub build -b release --compiler=ldc2`
 - Build debug binary:
   `dub build --compiler=ldc2`
+- Build thumbnailer binary:
+  `dub build -c thumb --compiler=ldc2`
 - Run unit test suite:
   `dub test --compiler=ldc2`
 - Verify 80-column line limit:

@@ -15,8 +15,6 @@ import std.array : Appender;
 import std.datetime.systime : Clock;
 import std.typecons : Nullable;
 
-package(orglistremo):
-
 struct CachedFileEntry {
   ulong size;
   long mtime;

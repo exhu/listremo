@@ -2,8 +2,6 @@ module orglistremo.output.options;
 
 import std.stdio : writeln;
 
-package(orglistremo):
-
 enum OutputFormat {
   console,
   csv,

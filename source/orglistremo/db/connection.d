@@ -10,8 +10,6 @@ import orglistremo.db.migration :
 import orglistremo.db.schema_version : schemaVersion;
 import std.datetime.systime : Clock;
 
-package(orglistremo):
-
 struct DbOpenResult {
   Database db;
   int dbSchemaVersion;
@@ -76,9 +74,7 @@ int readDbSchemaVersion(ref Database db) {
   return results.front.peek!int(0);
 }
 
-private:
-
-Database openRawConnection(string dbPath, uint busyTimeoutMs) {
+Database openRawConnection(string dbPath, uint busyTimeoutMs = 60_000) {
   import std.format : format;
 
   assert(dbPath.length > 0, "dbPath cannot be empty");
@@ -87,6 +83,12 @@ Database openRawConnection(string dbPath, uint busyTimeoutMs) {
   db.execute(format("PRAGMA busy_timeout = %d;", busyTimeoutMs));
   return db;
 }
+
+bool hasTable(ref Database db, string tableName) {
+  return tableExists(db, tableName);
+}
+
+private:
 
 bool hasExistingTables(ref Database db) {
   Statement stmt = db.prepare(`

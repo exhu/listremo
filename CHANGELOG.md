@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.19.0
+
+- Added standalone companion CLI `listremo-thumb` (`dub build -c thumb`) to
+  incrementally generate, inspect, export, and prune image thumbnails without
+  modifying `listremo.db` (opened read-only).
+- Supports reading and writing JPEG, PNG, WebP (default), and JPEG XL via
+  parallel `ffmpeg` workers (`-j`/`--jobs`, single-threaded per worker),
+  with multiple sizes/presets (default `256`, fit without upscaling, first
+  frame only), and an extensible backend boundary.
+- Supports `db`, `dir`, and `mixed` (default 100 KiB inline threshold) storage
+  in a separate versioned/migratable `thumbs.db` keyed by
+  `(sha256, max_size, format)`, with external files laid out as
+  `<size>/<format>/ab/cd/<sha256>.<ext>`.
+- `prune` checks against all rows in `listremo.db` (preserving thumbnails for
+  offline roots), cleans orphan files and empty shard directories, and prompts
+  for a `VACUUM INTO` backup unless `--no-backup` is passed.
+- Promoted reusable `listremo` DB, CLI arg/context, and output option helpers
+  to `public` for companion tools.
+
 ## 0.18.6
 
 - Added file change reporting to `sync` (`SyncResult` and `reportSyncOutcome`),

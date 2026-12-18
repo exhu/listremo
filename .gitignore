@@ -14,7 +14,9 @@
 # Executables
 *.exe
 /listremo
+/listremo-thumb
 *-test-application
+*-test-thumb
 *-test-unittest
 
 # DUB
