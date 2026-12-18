@@ -1,3 +1,3 @@
 module orglistremo.app_version;
 
-enum appVersion = "0.18.5";
+enum appVersion = "0.18.6";

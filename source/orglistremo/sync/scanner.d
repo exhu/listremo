@@ -25,6 +25,11 @@ struct SyncResult {
   ulong dirCount;
   ulong totalSize;
   ulong reusedHashes;
+  string[] addedPaths;
+  string[] modifiedPaths;
+  string[] metadataPaths;
+  string[] hashMismatchPaths;
+  string[] removedPaths;
   string[] syncedPaths;
   string[] ignoredPaths;
   SyncIssue[] errors;
@@ -54,9 +59,7 @@ SyncResult syncRoot(
   EntryRepository entryRepo = EntryRepository(db);
   validateSyncPreconditions(entryRepo, root, options.force);
 
-  const cachedMap = options.forceHash
-    ? null
-    : entryRepo.getFileEntriesMap(root.id);
+  CachedFileEntry[string] cachedMap = entryRepo.getFileEntriesMap(root.id);
   const cachedDirMtimes = options.dryRun
     ? entryRepo.getDirMtimesMap(root.id)
     : null;
@@ -85,6 +88,7 @@ SyncResult syncRoot(
   }
 
   ctx.scanDir(root.path, ".", readDirMtime(root.path));
+  ctx.collectRemovedPaths();
   if (!options.dryRun) {
     finalizeSync(ctx, entryRepo, root);
   }
@@ -109,15 +113,22 @@ void finalizeSync(
   commitRootSync(entryRepo, root);
 }
 
-void sortResultPaths(ref SyncResult stats) {
+void sortPaths(ref string[] paths) {
   import std.algorithm.sorting : sort;
 
-  if (stats.syncedPaths.length > 1) {
-    stats.syncedPaths.sort();
+  if (paths.length > 1) {
+    paths.sort();
   }
-  if (stats.ignoredPaths.length > 1) {
-    stats.ignoredPaths.sort();
-  }
+}
+
+void sortResultPaths(ref SyncResult stats) {
+  sortPaths(stats.addedPaths);
+  sortPaths(stats.modifiedPaths);
+  sortPaths(stats.metadataPaths);
+  sortPaths(stats.hashMismatchPaths);
+  sortPaths(stats.removedPaths);
+  sortPaths(stats.syncedPaths);
+  sortPaths(stats.ignoredPaths);
 }
 
 void validateSyncPreconditions(
@@ -281,6 +292,7 @@ struct ScannerContext {
     const string fileHash = resolveFileHash(
       entry.name, path.rel, FileMeta(size, mtime)
     );
+    cachedMap.remove(path.rel);
 
     Entry fileEntry;
     fileEntry.rootId = rootId;
@@ -305,19 +317,62 @@ struct ScannerContext {
     string childRelPath,
     FileMeta meta
   ) {
-    if (!forceHash) {
-      if (const cached = childRelPath in cachedMap) {
-        if (cached.size == meta.size && cached.mtime == meta.mtime) {
-          stats.reusedHashes++;
-          return cached.sha256;
-        }
-      }
+    const CachedFileEntry* cachedPtr = childRelPath in cachedMap;
+    const bool hasCached = cachedPtr !is null;
+    const CachedFileEntry cached = hasCached
+      ? *cachedPtr
+      : CachedFileEntry.init;
+    const bool metaMatch = hasCached
+      && cached.size == meta.size
+      && cached.mtime == meta.mtime;
+
+    if (!forceHash && metaMatch) {
+      stats.reusedHashes++;
+      return cached.sha256;
     }
     if (dryRun) {
       stats.syncedPaths ~= childRelPath;
+      recordDryRunFileChange(childRelPath, hasCached, metaMatch);
       return emptyHash;
     }
-    return computeFileHash(diskPath, childRelPath, meta.size);
+    const string newHash = computeFileHash(diskPath, childRelPath, meta.size);
+    const HashComparison cmp = HashComparison(
+      hasCached, metaMatch, cached.sha256, newHash
+    );
+    recordFileChange(childRelPath, cmp);
+    return newHash;
+  }
+
+  void recordDryRunFileChange(string relPath, bool hasCached, bool metaMatch) {
+    if (!hasCached) {
+      stats.addedPaths ~= relPath;
+    } else if (!metaMatch) {
+      stats.modifiedPaths ~= relPath;
+    }
+  }
+
+  void recordFileChange(string relPath, in HashComparison cmp) {
+    if (!cmp.hasCached) {
+      stats.addedPaths ~= relPath;
+    } else if (cmp.newHash != cmp.oldHash) {
+      if (cmp.metaMatch) {
+        stats.hashMismatchPaths ~= relPath;
+      } else {
+        stats.modifiedPaths ~= relPath;
+      }
+    } else if (!cmp.metaMatch) {
+      stats.metadataPaths ~= relPath;
+    }
+  }
+
+  void collectRemovedPaths() {
+    if (cachedMap.length == 0) {
+      return;
+    }
+    stats.removedPaths.reserve(cachedMap.length);
+    foreach (relPath; cachedMap.byKey()) {
+      stats.removedPaths ~= relPath;
+    }
   }
 
   void reportFileScan(string childRelPath, ulong size) {
@@ -396,7 +451,7 @@ struct ScannerContext {
   const bool forceHash;
   const bool dryRun;
   const size_t batchSize;
-  const(CachedFileEntry[string]) cachedMap;
+  CachedFileEntry[string] cachedMap;
   const(long[string]) cachedDirMtimes;
   const(string)[] ignorePatterns;
   SyncProgressCallback onProgress;
@@ -418,6 +473,13 @@ DirectoryHashResult sumDirChildren(in ChildRecord[] children) {
 struct FileMeta {
   ulong size;
   long mtime;
+}
+
+struct HashComparison {
+  bool hasCached;
+  bool metaMatch;
+  string oldHash;
+  string newHash;
 }
 
 long readDirMtime(string diskPath) {
@@ -758,4 +820,119 @@ unittest {
     threwFileException = true;
   }
   assert(threwFileException);
+}
+
+unittest {
+  import core.time : seconds;
+  import d2sqlite3 : Database;
+  import orglistremo.db.connection : openDatabase;
+  import orglistremo.db.repo : RootRepository;
+  import orglistremo.internal.testutil : TempDir;
+  import std.datetime.systime : SysTime;
+  import std.file : getTimes, remove, setTimes, write;
+
+  Database db = openDatabase(":memory:");
+  RootRepository rootRepo = RootRepository(db);
+
+  TempDir tmp = TempDir("sync_changes");
+  const string keepFile = tmp.subPath("keep.txt");
+  const string modFile = tmp.subPath("mod.txt");
+  const string touchFile = tmp.subPath("touch.txt");
+  const string delFile = tmp.subPath("del.txt");
+  write(keepFile, "same");
+  write(modFile, "v1");
+  write(touchFile, "stable");
+  write(delFile, "bye");
+
+  const long rootId = rootRepo.addRoot("chg_root", tmp);
+  Root root;
+  assert(rootRepo.findById(rootId, root));
+
+  // 1. Initial sync: all files reported as added
+  const SyncResult r1 = syncRoot(db, root);
+  assert(r1.addedPaths == ["del.txt", "keep.txt", "mod.txt", "touch.txt"]);
+  assert(r1.modifiedPaths.length == 0);
+  assert(r1.metadataPaths.length == 0);
+  assert(r1.hashMismatchPaths.length == 0);
+  assert(r1.removedPaths.length == 0);
+
+  // 2. Unchanged sync: all reused, no changes
+  const SyncResult r2 = syncRoot(db, root);
+  assert(r2.reusedHashes == 4);
+  assert(r2.addedPaths.length == 0);
+  assert(r2.modifiedPaths.length == 0);
+  assert(r2.metadataPaths.length == 0);
+  assert(r2.hashMismatchPaths.length == 0);
+  assert(r2.removedPaths.length == 0);
+
+  // 3. --force-hash on unchanged files: 0 reused, still no changes
+  SyncOptions forceOpts;
+  forceOpts.forceHash = true;
+  const SyncResult r3 = syncRoot(db, root, forceOpts);
+  assert(r3.reusedHashes == 0);
+  assert(r3.addedPaths.length == 0);
+  assert(r3.modifiedPaths.length == 0);
+  assert(r3.metadataPaths.length == 0);
+  assert(r3.hashMismatchPaths.length == 0);
+  assert(r3.removedPaths.length == 0);
+
+  // 4. Add, modify, touch (metadata-only), and remove
+  write(tmp.subPath("new.txt"), "added");
+  write(modFile, "version2");
+  SysTime atime;
+  SysTime mtime;
+  getTimes(touchFile, atime, mtime);
+  setTimes(touchFile, atime, mtime + 5.seconds);
+  remove(delFile);
+
+  // Dry-run previews added/modified/removed without touching DB
+  SyncOptions dryOpts;
+  dryOpts.dryRun = true;
+  const SyncResult rDry = syncRoot(db, root, dryOpts);
+  assert(rDry.addedPaths == ["new.txt"]);
+  assert(rDry.modifiedPaths == ["mod.txt", "touch.txt"]);
+  assert(rDry.removedPaths == ["del.txt"]);
+
+  // Real sync distinguishes modified vs metadata-only
+  const SyncResult r4 = syncRoot(db, root);
+  assert(r4.addedPaths == ["new.txt"]);
+  assert(r4.modifiedPaths == ["mod.txt"]);
+  assert(r4.metadataPaths == ["touch.txt"]);
+  assert(r4.hashMismatchPaths.length == 0);
+  assert(r4.removedPaths == ["del.txt"]);
+
+  // 5. Silent hash mismatch (same size and mtime, different content)
+  getTimes(keepFile, atime, mtime);
+  write(keepFile, "DIFF"); // same length (4 bytes) as "same"
+  setTimes(keepFile, atime, mtime);
+
+  // Normal sync reuses cached hash
+  const SyncResult r5 = syncRoot(db, root);
+  assert(r5.reusedHashes == 4);
+  assert(r5.hashMismatchPaths.length == 0);
+
+  // --force-hash detects the mismatch using cachedMap
+  const SyncResult r6 = syncRoot(db, root, forceOpts);
+  assert(r6.reusedHashes == 0);
+  assert(r6.hashMismatchPaths == ["keep.txt"]);
+  assert(r6.modifiedPaths.length == 0);
+  assert(r6.addedPaths.length == 0);
+  assert(r6.metadataPaths.length == 0);
+  assert(r6.removedPaths.length == 0);
+
+  // 6. Newly ignored file is reported as removed
+  rootRepo.addIgnorePatterns(rootId, ["new.txt"]);
+  const SyncResult r7 = syncRoot(db, root);
+  assert(r7.ignoredPaths == ["new.txt"]);
+  assert(r7.removedPaths == ["new.txt"]);
+
+  // 7. Dry-run with --force-hash lists syncedPaths, not false changes
+  SyncOptions dryForceOpts;
+  dryForceOpts.dryRun = true;
+  dryForceOpts.forceHash = true;
+  const SyncResult r8 = syncRoot(db, root, dryForceOpts);
+  assert(r8.syncedPaths == ["keep.txt", "mod.txt", "touch.txt"]);
+  assert(r8.addedPaths.length == 0);
+  assert(r8.modifiedPaths.length == 0);
+  assert(r8.removedPaths.length == 0);
 }

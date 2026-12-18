@@ -456,12 +456,11 @@ void reportSyncOutcome(in SyncResult stats, ref SyncRunContext runCtx) {
         stats.reusedHashes
       )
     );
+    reportChanges(runCtx.opts, stats);
     if (runCtx.syncArgs.dryRun) {
       reportPathList(runCtx.opts, "Paths to sync", stats.syncedPaths);
     }
-    if (stats.ignoredPaths.length > 0) {
-      reportPathList(runCtx.opts, "Ignored", stats.ignoredPaths);
-    }
+    reportNonEmptyPaths(runCtx.opts, "Ignored", stats.ignoredPaths);
     if (stats.errors.length > 0) {
       stderr.writefln("  Completed with %d error(s):", stats.errors.length);
       foreach (ref const err; stats.errors) {
@@ -469,6 +468,28 @@ void reportSyncOutcome(in SyncResult stats, ref SyncRunContext runCtx) {
       }
     }
   });
+}
+
+void reportChanges(in OutputOptions opts, in SyncResult stats) {
+  reportNonEmptyPaths(opts, "Added", stats.addedPaths);
+  reportNonEmptyPaths(opts, "Modified", stats.modifiedPaths);
+  reportNonEmptyPaths(
+    opts, "Hash mismatch (same size/mtime)", stats.hashMismatchPaths
+  );
+  reportNonEmptyPaths(
+    opts, "Metadata only (hash unchanged)", stats.metadataPaths
+  );
+  reportNonEmptyPaths(opts, "Removed", stats.removedPaths);
+}
+
+void reportNonEmptyPaths(
+  in OutputOptions opts,
+  string label,
+  in string[] paths
+) {
+  if (paths.length > 0) {
+    reportPathList(opts, label, paths);
+  }
 }
 
 void reportPathList(

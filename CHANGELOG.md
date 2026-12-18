@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.6
+
+- Added file change reporting to `sync` (`SyncResult` and `reportSyncOutcome`),
+  listing added, modified, hash-mismatch (same size/mtime), metadata-only
+  (hash unchanged), and removed files in sorted order.
+- Kept preloading `cachedMap` during `sync --force-hash` so every file is still
+  re-hashed while still comparing against stored hashes to detect unchanged
+  files, silent hash mismatches, and removals.
+
 ## 0.18.5
 
 - Updated `duplicates` and `unique` queries in `db/repo.d` to match entries by
