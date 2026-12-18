@@ -7,8 +7,9 @@ import orglistremo.thumb.model : EncoderBackend, formatExtension, ThumbFormat;
 import std.algorithm.comparison : clamp;
 import std.algorithm.iteration : splitter;
 import std.conv : to;
-import std.file : exists, isFile, read, remove;
+import std.file : exists, getSize, isFile, read, remove;
 import std.format : format;
+import std.math.traits : isFinite;
 import std.path : buildPath, pathSeparator;
 import std.process : environment, execute, thisProcessID;
 import std.string : strip;
@@ -20,6 +21,8 @@ struct EncodeRequest {
   uint maxSize = 256;
   uint quality = 80;
   string tempDir;
+  bool isVideo = false;
+  double seekSeconds = 0.0;
 }
 
 struct EncodedThumbnail {
@@ -87,6 +90,92 @@ string[] buildFfmpegArgs(
   return args;
 }
 
+double probeVideoDuration(string srcPath) {
+  try {
+    auto res = execute([
+      "ffprobe", "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      srcPath
+    ]);
+    if (res.status != 0) {
+      return 0.0;
+    }
+    const string raw = res.output.strip();
+    if (raw.length == 0) {
+      return 0.0;
+    }
+    const double dur = to!double(raw);
+    return (isFinite(dur) && dur > 0.0) ? dur : 0.0;
+  } catch (Exception) {
+    return 0.0;
+  }
+}
+
+double computeVideoSeekSeconds(
+  double durationSeconds
+) @safe pure nothrow @nogc {
+  if (!isFinite(durationSeconds) || durationSeconds < 1.0) {
+    return 0.0;
+  }
+  return durationSeconds * 0.10;
+}
+
+string[] buildFfmpegVideoArgs(
+  string srcPath,
+  string dstPath,
+  ThumbFormat fmt,
+  uint maxSize,
+  uint quality,
+  double seekSeconds
+) @safe pure {
+  const uint q = clamp(quality, 1u, 100u);
+  const string vf = buildVideoScaleFilter(maxSize) ~ ",thumbnail=30";
+  string[] args = [
+    "ffmpeg", "-y", "-nostdin", "-v", "error",
+    "-threads", "1"
+  ];
+  if (isFinite(seekSeconds) && seekSeconds > 0.0) {
+    args ~= ["-ss", format("%.3f", seekSeconds)];
+  }
+  args ~= [
+    "-i", srcPath,
+    "-map", "0:V:0",
+    "-an", "-sn", "-dn",
+    "-frames:v", "1",
+    "-map_metadata", "-1",
+    "-filter_threads", "1",
+    "-vf", vf
+  ];
+  args ~= buildFfmpegCodecArgs(fmt, q);
+  args ~= dstPath;
+  return args;
+}
+
+string[] buildFfmpegVideoFallbackArgs(
+  string srcPath,
+  string dstPath,
+  ThumbFormat fmt,
+  uint maxSize,
+  uint quality
+) @safe pure {
+  const uint q = clamp(quality, 1u, 100u);
+  const string vf = buildVideoScaleFilter(maxSize);
+  string[] args = [
+    "ffmpeg", "-y", "-nostdin", "-v", "error",
+    "-threads", "1",
+    "-i", srcPath,
+    "-an", "-sn", "-dn",
+    "-frames:v", "1",
+    "-map_metadata", "-1",
+    "-filter_threads", "1",
+    "-vf", vf
+  ];
+  args ~= buildFfmpegCodecArgs(fmt, q);
+  args ~= dstPath;
+  return args;
+}
+
 EncodedThumbnail encodeThumbnail(in EncodeRequest req) {
   assert(req.srcPath.length > 0, "srcPath cannot be empty");
   assert(req.maxSize > 0, "maxSize must be positive");
@@ -105,6 +194,31 @@ EncodedThumbnail encodeThumbnail(in EncodeRequest req) {
 private:
 
 shared ulong tempSeq = 0;
+
+string buildVideoScaleFilter(uint maxSize) @safe pure {
+  return format(
+    "scale='min(%d,iw*sar)':'min(%d,ih)':" ~
+    "force_original_aspect_ratio=decrease,setsar=1",
+    maxSize,
+    maxSize
+  );
+}
+
+bool runFfmpeg(in string[] args, string tmpPath, out string errMsg) {
+  auto res = execute(args);
+  if (res.status == 0 && exists(tmpPath) && getSize(tmpPath) > 0) {
+    return true;
+  }
+  const string msg = res.output.strip();
+  if (res.status != 0) {
+    errMsg = msg.length > 0
+      ? format("ffmpeg exited with %d: %s", res.status, msg)
+      : format("ffmpeg exited with %d", res.status);
+  } else {
+    errMsg = "ffmpeg produced no output frame";
+  }
+  return false;
+}
 
 string[] buildFfmpegCodecArgs(ThumbFormat fmt, uint quality) @safe pure {
   final switch (fmt) {
@@ -157,17 +271,28 @@ EncodedThumbnail encodeWithFfmpeg(in EncodeRequest req) {
     tryRemoveTemp(tmpPath);
   }
 
-  const string[] args = buildFfmpegArgs(
-    req.srcPath, tmpPath, req.format, req.maxSize, req.quality
-  );
-  auto res = execute(args);
-  if (res.status != 0) {
-    const string msg = res.output.strip();
-    throw new Exception(
-      msg.length > 0
-        ? format("ffmpeg exited with %d: %s", res.status, msg)
-        : format("ffmpeg exited with %d", res.status)
+  string errMsg;
+  if (req.isVideo) {
+    const string[] primary = buildFfmpegVideoArgs(
+      req.srcPath, tmpPath, req.format, req.maxSize, req.quality,
+      req.seekSeconds
     );
+    if (!runFfmpeg(primary, tmpPath, errMsg)) {
+      tryRemoveTemp(tmpPath);
+      const string[] fallback = buildFfmpegVideoFallbackArgs(
+        req.srcPath, tmpPath, req.format, req.maxSize, req.quality
+      );
+      if (!runFfmpeg(fallback, tmpPath, errMsg)) {
+        throw new Exception(errMsg);
+      }
+    }
+  } else {
+    const string[] args = buildFfmpegArgs(
+      req.srcPath, tmpPath, req.format, req.maxSize, req.quality
+    );
+    if (!runFfmpeg(args, tmpPath, errMsg)) {
+      throw new Exception(errMsg);
+    }
   }
 
   ubyte[] bytes = cast(ubyte[]) read(tmpPath);
@@ -204,4 +329,33 @@ unittest {
   );
   assert(jxlArgs.canFind("libjxl"));
   assert(jxlArgs.canFind("0.00"));
+
+  assert(computeVideoSeekSeconds(-5.0) == 0.0);
+  assert(computeVideoSeekSeconds(0.0) == 0.0);
+  assert(computeVideoSeekSeconds(0.9) == 0.0);
+  assert(computeVideoSeekSeconds(10.0) == 1.0);
+  assert(computeVideoSeekSeconds(double.nan) == 0.0);
+  assert(computeVideoSeekSeconds(double.infinity) == 0.0);
+
+  const string[] vidSeek = buildFfmpegVideoArgs(
+    "in.mkv", "out.webp", ThumbFormat.webp, 256, 80, 12.5
+  );
+  assert(vidSeek.canFind("-ss"));
+  assert(vidSeek.canFind("12.500"));
+  assert(vidSeek.canFind("0:V:0"));
+  assert(vidSeek.canFind("-an"));
+  assert(vidSeek.canFind("-sn"));
+  assert(vidSeek.canFind("-dn"));
+
+  const string[] vidNoSeek = buildFfmpegVideoArgs(
+    "in.gif", "out.webp", ThumbFormat.webp, 128, 80, 0.0
+  );
+  assert(!vidNoSeek.canFind("-ss"));
+
+  const string[] vidFallback = buildFfmpegVideoFallbackArgs(
+    "in.avi", "out.jpg", ThumbFormat.jpeg, 128, 80
+  );
+  assert(!vidFallback.canFind("-ss"));
+  assert(!vidFallback.canFind("0:V:0"));
+  assert(vidFallback.canFind("-an"));
 }

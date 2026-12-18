@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.21.0
+
+- Added video (and animated `.gif`) thumbnail generation to `listremo-thumb`
+  for `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.mpg`, `.mpeg`, `.wmv`,
+  `.flv`, `.ts`, `.m2ts`, `.mts`, `.3gp`, `.ogv`, `.vob`, and `.gif` files
+  using `ffmpeg` and `ffprobe` (processed by default).
+- Added `--media <all|image|video>` filter option to `listremo-thumb generate`
+  (default `all`) and updated `listremo-thumb status` coverage reporting to
+  include all supported media hashes.
+- Selected video frames by probing duration once per file with `ffprobe`
+  (falling back to frame 0 with a single warning if `ffprobe` is missing),
+  fast-seeking to 10% for clips >= 1s, normalizing non-square pixel aspect
+  ratios (`setsar=1`), ignoring audio/subtitle/data streams and attached cover
+  art, and applying `thumbnail=30` after downscaling, with automatic fallback
+  to the first frame on short or unseekable files.
+
 ## 0.20.0
 
 - Added global `-o, --output <path>` option to `listremo` to write formatted

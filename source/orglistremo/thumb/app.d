@@ -203,11 +203,38 @@ unittest {
   ]);
   assert(gen.status == 0);
 
+  const string mkvPath = buildPath(rootDir, "clip.mkv");
+  assert(execute([
+    "ffmpeg", "-y", "-nostdin", "-v", "error",
+    "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10",
+    "-t", "2", "-c:v", "mjpeg", mkvPath
+  ]).status == 0);
+
+  const string aviPath = buildPath(rootDir, "short.avi");
+  assert(execute([
+    "ffmpeg", "-y", "-nostdin", "-v", "error",
+    "-f", "lavfi", "-i", "color=c=green:s=160x120:r=10",
+    "-t", "0.1", "-c:v", "mjpeg", aviPath
+  ]).status == 0);
+
+  const string gifPath = buildPath(rootDir, "anim.gif");
+  assert(execute([
+    "ffmpeg", "-y", "-nostdin", "-v", "error",
+    "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10",
+    "-frames:v", "5", gifPath
+  ]).status == 0);
+
   const string catDbPath = tmp.subPath("listremo.db");
   const string thumbsDbPath = tmp.subPath("thumbs.db");
   const string dataDir = tmp.subPath("thumbs_data");
   const string sha =
     "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+  const string shaMkv =
+    "1111111122222222333333334444444455555555666666667777777788888888";
+  const string shaAvi =
+    "2222222233333333444444445555555566666666777777778888888899999999";
+  const string shaGif =
+    "33333333444444445555555566666666777777778888888899999999aaaaaaaa";
 
   Database catDb = openDatabase(catDbPath);
   RootRepository rootRepo = RootRepository(catDb);
@@ -218,26 +245,67 @@ unittest {
     0, rOn, "photos", "sample.png", false,
     getSize(pngPath), timeLastModified(pngPath).toUnixTime(), sha
   ));
+  Entry eMkv = makeEntry(EntryParams(
+    0, rOn, "photos", "clip.mkv", false,
+    getSize(mkvPath), timeLastModified(mkvPath).toUnixTime(), shaMkv
+  ));
+  Entry eAvi = makeEntry(EntryParams(
+    0, rOn, "photos", "short.avi", false,
+    getSize(aviPath), timeLastModified(aviPath).toUnixTime(), shaAvi
+  ));
+  Entry eGif = makeEntry(EntryParams(
+    0, rOn, "photos", "anim.gif", false,
+    getSize(gifPath), timeLastModified(gifPath).toUnixTime(), shaGif
+  ));
   Entry eOff = makeEntry(EntryParams(
     0, rOff, "offline", "copy.png", false,
     getSize(pngPath), timeLastModified(pngPath).toUnixTime(), sha
   ));
-  entryRepo.saveSyncEntries(rOn, [eOn], 1);
+  entryRepo.saveSyncEntries(rOn, [eOn, eMkv, eAvi, eGif], 1);
   entryRepo.saveSyncEntries(rOff, [eOff], 1);
   catDb.close();
 
-  // Generate in dir mode with two sizes and jxl format
+  // Generate images only in dir mode with two sizes and jxl format
   assert(runThumbApp([
     "listremo-thumb", "--db", catDbPath, "--thumbs-db", thumbsDbPath,
-    "--data-dir", dataDir, "generate", "--all", "--sizes", "64,256",
-    "--format", "jxl", "--storage", "dir", "-j", "2", "--no-progress"
+    "--data-dir", dataDir, "generate", "--all", "--media", "image",
+    "--sizes", "64,256", "--format", "jxl", "--storage", "dir",
+    "-j", "2", "--no-progress"
   ]) == 0);
   const string jxl64 = resolveExternalPath(
     dataDir, buildThumbRelPath(sha, 64, ThumbFormat.jxl)
   );
+  const string mkvJxl64 = resolveExternalPath(
+    dataDir, buildThumbRelPath(shaMkv, 64, ThumbFormat.jxl)
+  );
   assert(exists(jxl64));
+  assert(!exists(mkvJxl64));
 
-  // Generate webp in db mode
+  // Generate videos only (mkv, short avi, animated gif) as webp
+  assert(runThumbApp([
+    "listremo-thumb", "--db", catDbPath, "--thumbs-db", thumbsDbPath,
+    "--data-dir", dataDir, "generate", "--all", "--media", "video",
+    "--sizes", "64,128", "--format", "webp", "--storage", "dir",
+    "--no-progress"
+  ]) == 0);
+  const string mkvWebp128 = resolveExternalPath(
+    dataDir, buildThumbRelPath(shaMkv, 128, ThumbFormat.webp)
+  );
+  const string aviWebp64 = resolveExternalPath(
+    dataDir, buildThumbRelPath(shaAvi, 64, ThumbFormat.webp)
+  );
+  const string gifWebp64 = resolveExternalPath(
+    dataDir, buildThumbRelPath(shaGif, 64, ThumbFormat.webp)
+  );
+  const string pngWebp64 = resolveExternalPath(
+    dataDir, buildThumbRelPath(sha, 64, ThumbFormat.webp)
+  );
+  assert(exists(mkvWebp128) && getSize(mkvWebp128) > 0);
+  assert(exists(aviWebp64) && getSize(aviWebp64) > 0);
+  assert(exists(gifWebp64) && getSize(gifWebp64) > 0);
+  assert(!exists(pngWebp64));
+
+  // Generate webp in db mode (default --media all includes image and videos)
   assert(runThumbApp([
     "listremo-thumb", "--db", catDbPath, "--thumbs-db", thumbsDbPath,
     "--data-dir", dataDir, "generate", "--all", "--sizes", "128",

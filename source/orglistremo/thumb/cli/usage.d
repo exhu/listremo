@@ -30,6 +30,7 @@ void printThumbUsage() {
   );
   writeln("                         (default 102400)");
   writeln("    --backend <name>     auto (default), ffmpeg");
+  writeln("    --media <type>       all (default), image, video");
   writeln(
     "    -j, --jobs <N>       Parallel workers (default 1, 0 = CPUs)"
   );

@@ -51,9 +51,9 @@
 - `assets/orglistremo/`: External CSS and JS assets embedded at compile time.
 - `source/orglistremo/thumb/`: Standalone `listremo-thumb` companion CLI
   (built via `dub build -c thumb`). Opens `listremo.db` read-only, stores
-  thumbnails in a separate `thumbs.db` (plus optional sharded `thumbs_data/`),
-  and encodes via external `ffmpeg` workers (`generate`, `prune`, `status`,
-  `export`, `migrate`).
+  image and video thumbnails in a separate `thumbs.db` (plus optional sharded
+  `thumbs_data/`), and probes/encodes via external `ffprobe`/`ffmpeg` workers
+  (`generate`, `prune`, `status`, `export`, `migrate`).
 
 ## 3. Core Data & Execution Flow
 - Catalog Queries (`list`, `duplicates`, `unique`):

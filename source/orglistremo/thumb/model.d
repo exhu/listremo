@@ -34,6 +34,12 @@ enum EncoderBackend : string {
   ffmpeg = "ffmpeg"
 }
 
+enum MediaFilter : string {
+  all = "all",
+  image = "image",
+  video = "video"
+}
+
 struct ThumbKey {
   string sha256;
   uint maxSize;
@@ -167,13 +173,35 @@ bool parseEncoderBackend(string raw, out EncoderBackend parsed) @safe pure {
 }
 
 bool isSupportedImageName(string fileName) @safe pure {
-  const ptrdiff_t dot = fileName.lastIndexOf('.');
-  if (dot < 0 || dot + 1 >= fileName.length) {
-    return false;
-  }
-  const string ext = fileName[dot + 1 .. $].toLower();
+  const string ext = fileExtensionLower(fileName);
   return ext == "jpg" || ext == "jpeg" || ext == "jpe" ||
     ext == "png" || ext == "webp" || ext == "jxl";
+}
+
+bool isSupportedVideoName(string fileName) @safe pure {
+  const string ext = fileExtensionLower(fileName);
+  switch (ext) {
+    case "mp4", "m4v", "mov", "webm", "mkv", "avi",
+         "mpg", "mpeg", "wmv", "flv", "ts", "m2ts",
+         "mts", "3gp", "ogv", "vob", "gif":
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool isSupportedMediaName(
+  string fileName,
+  MediaFilter filter = MediaFilter.all
+) @safe pure {
+  final switch (filter) {
+    case MediaFilter.all:
+      return isSupportedImageName(fileName) || isSupportedVideoName(fileName);
+    case MediaFilter.image:
+      return isSupportedImageName(fileName);
+    case MediaFilter.video:
+      return isSupportedVideoName(fileName);
+  }
 }
 
 bool parseSizeToken(string token, out uint sizeVal) @safe pure {
@@ -234,6 +262,16 @@ bool parseSizesList(string raw, out uint[] sizes) @safe pure {
   return true;
 }
 
+private:
+
+string fileExtensionLower(string fileName) @safe pure {
+  const ptrdiff_t dot = fileName.lastIndexOf('.');
+  if (dot < 0 || dot + 1 >= fileName.length) {
+    return null;
+  }
+  return fileName[dot + 1 .. $].toLower();
+}
+
 unittest {
   ThumbFormat fmt;
   assert(parseThumbFormat("webp", fmt) && fmt == ThumbFormat.webp);
@@ -256,6 +294,24 @@ unittest {
   assert(!isSupportedImageName("doc.pdf"));
   assert(!isSupportedImageName("noext"));
   assert(!isSupportedImageName("trailing."));
+  assert(!isSupportedImageName("clip.mp4"));
+
+  foreach (string ext; [
+    "mp4", "m4v", "mov", "webm", "mkv", "avi",
+    "mpg", "mpeg", "wmv", "flv", "ts", "m2ts",
+    "mts", "3gp", "ogv", "vob", "gif", "MOV", "MKV"
+  ]) {
+    assert(isSupportedVideoName("clip." ~ ext));
+    assert(isSupportedMediaName("clip." ~ ext, MediaFilter.all));
+    assert(isSupportedMediaName("clip." ~ ext, MediaFilter.video));
+    assert(!isSupportedMediaName("clip." ~ ext, MediaFilter.image));
+  }
+  assert(!isSupportedVideoName("photo.jpg"));
+  assert(!isSupportedVideoName("noext"));
+  assert(isSupportedMediaName("photo.jpg", MediaFilter.all));
+  assert(isSupportedMediaName("photo.jpg", MediaFilter.image));
+  assert(!isSupportedMediaName("photo.jpg", MediaFilter.video));
+  assert(!isSupportedMediaName("doc.pdf", MediaFilter.all));
 
   uint[] sizes;
   assert(parseSizesList("512,normal,256,512,tiny", sizes));

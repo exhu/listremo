@@ -4,7 +4,7 @@ import d2sqlite3 : Database;
 import orglistremo.cli.args : ArgCursor;
 import orglistremo.thumb.cli.context : ThumbContext;
 import orglistremo.thumb.db.catalog :
-  loadAllCatalogImageHashes, loadAllReferencedHashes,
+  loadAllCatalogMediaHashes, loadAllReferencedHashes,
   loadCatalogPathsForHashes, openCatalogReadOnly;
 import orglistremo.thumb.db.repo : ThumbRepository;
 import orglistremo.thumb.model :
@@ -100,7 +100,7 @@ bool printCatalogCoverage(
     catalogDb.close();
   }
 
-  const bool[string] imageHashes = loadAllCatalogImageHashes(catalogDb);
+  const bool[string] mediaHashes = loadAllCatalogMediaHashes(catalogDb);
   const bool[string] allRefs = loadAllReferencedHashes(catalogDb);
   const ThumbExisting[ThumbKey] existing = repo.loadAllExisting();
 
@@ -109,7 +109,7 @@ bool printCatalogCoverage(
   size_t unreferencedRows = 0;
   foreach (ref const ThumbKey key, ref const ThumbExisting _ex; existing) {
     thumbHashes[key.sha256] = true;
-    if ((key.sha256 in imageHashes) !is null) {
+    if ((key.sha256 in mediaHashes) !is null) {
       coveredHashes[key.sha256] = true;
     }
     if ((key.sha256 in allRefs) is null) {
@@ -117,11 +117,11 @@ bool printCatalogCoverage(
     }
   }
 
-  const size_t missingHashes = imageHashes.length - coveredHashes.length;
+  const size_t missingHashes = mediaHashes.length - coveredHashes.length;
   writeln();
   writefln("Catalog DB:   %s", ctx.catalogDbPath);
-  writefln("Image hashes: %d total, %d covered, %d missing",
-    imageHashes.length,
+  writefln("Media hashes: %d total, %d covered, %d missing",
+    mediaHashes.length,
     coveredHashes.length,
     missingHashes
   );

@@ -6,7 +6,7 @@ import orglistremo.db.repo : EntryRepository, ListEntriesFilter, RootRepository;
 import orglistremo.model :
   emptyHash, Entry, EntryType, Root, RootSummary, TargetSpec;
 import orglistremo.thumb.model :
-  isSupportedImageName, ThumbCandidate, ThumbSourceFile;
+  isSupportedMediaName, MediaFilter, ThumbCandidate, ThumbSourceFile;
 import std.array : Appender;
 import std.file : exists, isDir;
 import std.path : buildPath;
@@ -43,11 +43,12 @@ bool openCatalogReadOnly(
   return true;
 }
 
-CatalogLoadResult loadImageCandidates(
+CatalogLoadResult loadMediaCandidates(
   ref Database catalogDb,
   in string[] targets,
   bool allFlag,
-  bool useGlob
+  bool useGlob,
+  MediaFilter mediaFilter = MediaFilter.all
 ) {
   CatalogLoadResult result;
   RootRepository rootRepo = RootRepository(catalogDb);
@@ -100,7 +101,7 @@ CatalogLoadResult loadImageCandidates(
     Entry[] entries = entryRepo.listEntriesByPattern(spec.rootName, filter);
     foreach (ref const Entry e; entries) {
       if (e.isDir || e.size == 0 || e.sha256 == emptyHash ||
-          e.sha256.length < 4 || !isSupportedImageName(e.name)) {
+          e.sha256.length < 4 || !isSupportedMediaName(e.name, mediaFilter)) {
         continue;
       }
       const string* base = e.rootId in rootPaths;
@@ -139,7 +140,7 @@ bool[string] loadAllReferencedHashes(ref Database catalogDb) {
   return hashes;
 }
 
-bool[string] loadAllCatalogImageHashes(ref Database catalogDb) {
+bool[string] loadAllCatalogMediaHashes(ref Database catalogDb) {
   bool[string] hashes;
   Statement stmt = catalogDb.prepare(`
     SELECT name, sha256 FROM entries
@@ -148,7 +149,7 @@ bool[string] loadAllCatalogImageHashes(ref Database catalogDb) {
   stmt.bind(1, emptyHash);
   foreach (Row row; stmt.execute()) {
     const string name = row.peek!(string, PeekMode.slice)(0);
-    if (isSupportedImageName(name)) {
+    if (isSupportedMediaName(name)) {
       hashes[row.peek!string(1)] = true;
     }
   }
@@ -224,26 +225,44 @@ unittest {
 
   const string h1 = "1111222233334444";
   const string h2 = "5555666677778888";
+  const string h3 = "9999aaaabbbbcccc";
   EntryRepository entryRepo = EntryRepository(db);
   Entry eOff = makeEntry(
     EntryParams(0, rOff, "off", "a.jpg", false, 10, 1, h1)
   );
   Entry eOn = makeEntry(EntryParams(0, rOn, "on", "b.JPG", false, 10, 1, h1));
   Entry eTxt = makeEntry(EntryParams(0, rOn, "on", "c.txt", false, 10, 1, h2));
+  Entry eVid = makeEntry(EntryParams(0, rOn, "on", "d.mkv", false, 50, 1, h3));
   Entry eEmpty = makeEntry(
     EntryParams(0, rOn, "on", "e.png", false, 0, 1, "0")
   );
   entryRepo.saveSyncEntries(rOff, [eOff], 1);
-  entryRepo.saveSyncEntries(rOn, [eOn, eTxt, eEmpty], 1);
+  entryRepo.saveSyncEntries(rOn, [eOn, eTxt, eVid, eEmpty], 1);
 
-  const CatalogLoadResult loaded = loadImageCandidates(db, null, true, false);
+  const CatalogLoadResult loaded = loadMediaCandidates(db, null, true, false);
   assert(loaded.matchedRoots == 2);
   assert(loaded.offlineRoots == 1);
-  assert(loaded.candidates.length == 1);
-  assert(loaded.candidates[0].sha256 == h1);
-  assert(loaded.candidates[0].sources.length == 2);
-  const string firstSrc = loaded.candidates[0].sources[0].fullPath;
+  assert(loaded.candidates.length == 2);
+
+  const CatalogLoadResult imgOnly = loadMediaCandidates(
+    db, null, true, false, MediaFilter.image
+  );
+  assert(imgOnly.candidates.length == 1);
+  assert(imgOnly.candidates[0].sha256 == h1);
+  assert(imgOnly.candidates[0].sources.length == 2);
+  const string firstSrc = imgOnly.candidates[0].sources[0].fullPath;
   assert(firstSrc == buildPath(onlineDir, "b.JPG"));
+
+  const CatalogLoadResult vidOnly = loadMediaCandidates(
+    db, null, true, false, MediaFilter.video
+  );
+  assert(vidOnly.candidates.length == 1);
+  assert(vidOnly.candidates[0].sha256 == h3);
+
+  const bool[string] mediaHashes = loadAllCatalogMediaHashes(db);
+  assert((h1 in mediaHashes) !is null);
+  assert((h2 in mediaHashes) is null);
+  assert((h3 in mediaHashes) !is null);
 
   const bool[string] allRefs = loadAllReferencedHashes(db);
   assert((h1 in allRefs) !is null);

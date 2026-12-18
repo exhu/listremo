@@ -5,15 +5,17 @@ import d2sqlite3 : Database;
 import orglistremo.cli.args : ArgCursor, parseChoice;
 import orglistremo.thumb.cli.context : requireThumbsWritable, ThumbContext;
 import orglistremo.thumb.db.catalog :
-  CatalogLoadResult, loadImageCandidates, openCatalogReadOnly;
+  CatalogLoadResult, loadMediaCandidates, openCatalogReadOnly;
 import orglistremo.thumb.db.repo : ThumbRepository;
 import orglistremo.thumb.encoder :
-  EncodedThumbnail, EncodeRequest, encodeThumbnail, resolveBackend;
+  computeVideoSeekSeconds, EncodedThumbnail, EncodeRequest, encodeThumbnail,
+  isExecutableAvailable, probeVideoDuration, resolveBackend;
 import orglistremo.thumb.model :
   defaultBatchSize, defaultInlineThreshold, defaultThumbQuality,
-  defaultThumbSize, EncoderBackend, GenerateSummary, parseEncoderBackend,
-  parseSizesList, parseThumbFormat, StorageKind, StorageMode, ThumbCandidate,
-  ThumbExisting, ThumbFormat, ThumbKey, ThumbRecord, ThumbSourceFile;
+  defaultThumbSize, EncoderBackend, GenerateSummary, isSupportedVideoName,
+  MediaFilter, parseEncoderBackend, parseSizesList, parseThumbFormat,
+  StorageKind, StorageMode, ThumbCandidate, ThumbExisting, ThumbFormat,
+  ThumbKey, ThumbRecord, ThumbSourceFile;
 import orglistremo.thumb.storage :
   buildThumbRelPath, pruneEmptyParentDirs, removeExternalFile,
   resolveExternalPath, resolveStorageKind, writeFileAtomic;
@@ -39,6 +41,7 @@ struct GenerateArgs {
   StorageMode storage = StorageMode.mixed;
   size_t inlineThreshold = defaultInlineThreshold;
   EncoderBackend backend = EncoderBackend.autoBackend;
+  MediaFilter media = MediaFilter.all;
   uint jobs = 1;
   bool force;
   bool dryRun;
@@ -77,8 +80,8 @@ int handleThumbGenerateCommand(ref ThumbContext ctx, string[] args) {
     catalogDb.close();
   }
 
-  const CatalogLoadResult loaded = loadImageCandidates(
-    catalogDb, parsed.targets, parsed.allFlag, parsed.useGlob
+  const CatalogLoadResult loaded = loadMediaCandidates(
+    catalogDb, parsed.targets, parsed.allFlag, parsed.useGlob, parsed.media
   );
   if (loaded.hadMissingTarget && loaded.candidates.length == 0) {
     return 1;
@@ -98,10 +101,10 @@ int handleThumbGenerateCommand(ref ThumbContext ctx, string[] args) {
       plannedThumbs += t.sizes.length;
     }
     printFileList(
-      stdout, "Images to generate", collectPlannedPaths(tasks)
+      stdout, "Files to generate", collectPlannedPaths(tasks)
     );
     writefln(
-      "Dry run: %d candidate image(s), %d thumbnail(s) to generate, " ~
+      "Dry run: %d candidate file(s), %d thumbnail(s) to generate, " ~
       "%d already present.",
       summary.totalCandidates,
       plannedThumbs,
@@ -112,7 +115,7 @@ int handleThumbGenerateCommand(ref ThumbContext ctx, string[] args) {
 
   if (tasks.length == 0) {
     writefln(
-      "Up to date: %d candidate image(s), %d thumbnail(s) already present.",
+      "Up to date: %d candidate file(s), %d thumbnail(s) already present.",
       summary.totalCandidates,
       summary.skippedExisting
     );
@@ -129,7 +132,7 @@ int handleThumbGenerateCommand(ref ThumbContext ctx, string[] args) {
     summary.failed
   );
   printFileList(
-    stderr, "Failed images", sortUniquePaths(summary.failedFiles)
+    stderr, "Failed files", sortUniquePaths(summary.failedFiles)
   );
   return (summary.failed > 0 || loaded.hadMissingTarget) ? 1 : 0;
 }
@@ -201,6 +204,11 @@ bool parseGenerateArgs(string[] args, out GenerateArgs parsed) {
         stderr.writefln(
           "Invalid --backend '%s'. Valid values: auto, ffmpeg.", val
         );
+        return false;
+      }
+    } else if (cur.matchFlag("--media")) {
+      if (!cur.nextValue("--media", val) ||
+          !parseChoice(val, parsed.media, "--media")) {
         return false;
       }
     } else if (cur.matchFlag("-j", "--jobs")) {
@@ -363,6 +371,17 @@ void tryRemoveDir(string path) {
   }
 }
 
+bool hasVideoTask(in GenerateTask[] tasks) @safe pure {
+  foreach (ref const GenerateTask task; tasks) {
+    foreach (ref const ThumbSourceFile src; task.candidate.sources) {
+      if (isSupportedVideoName(src.fullPath)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void executeTasks(
   ref ThumbContext ctx,
   ref ThumbRepository repo,
@@ -377,6 +396,15 @@ void executeTasks(
   mkdirRecurse(workTmp);
   scope (exit) {
     tryRemoveDir(workTmp);
+  }
+
+  const bool needsProbe = hasVideoTask(tasks);
+  const bool hasFfprobe = needsProbe && isExecutableAvailable("ffprobe");
+  if (needsProbe && !hasFfprobe) {
+    stderr.writeln(
+      "Warning: 'ffprobe' was not found on PATH; " ~
+      "video thumbnails will start from frame 0."
+    );
   }
 
   const uint requested = args.jobs == 0 ? totalCPUs : args.jobs;
@@ -415,7 +443,7 @@ void executeTasks(
 
   foreach (task; pool.parallel(tasks)) {
     processSingleTask(
-      ctx, args, existing, workTmp, task, mtx, buffer, summary,
+      ctx, args, existing, workTmp, hasFfprobe, task, mtx, buffer, summary,
       processedCount, tasks.length, &flushBufferLocked
     );
   }
@@ -432,6 +460,7 @@ void processSingleTask(
   in GenerateArgs args,
   in ThumbExisting[ThumbKey] existing,
   string workTmp,
+  bool hasFfprobe,
   in GenerateTask task,
   Mutex mtx,
   ref PendingWrite[] buffer,
@@ -464,10 +493,16 @@ void processSingleTask(
     return;
   }
 
+  const bool isVideo = isSupportedVideoName(srcPath);
+  const double seekSec = (isVideo && hasFfprobe)
+    ? computeVideoSeekSeconds(probeVideoDuration(srcPath))
+    : 0.0;
+
   foreach (const uint sz; task.sizes) {
     try {
       const EncodeRequest req = EncodeRequest(
-        args.backend, srcPath, args.format, sz, args.quality, workTmp
+        args.backend, srcPath, args.format, sz, args.quality, workTmp,
+        isVideo, seekSec
       );
       const EncodedThumbnail enc = encodeThumbnail(req);
       const StorageKind kind = resolveStorageKind(
@@ -530,7 +565,7 @@ void processSingleTask(
   processedCount++;
   if (!args.noProgress && (processedCount % 10 == 0 ||
       processedCount == totalTasks)) {
-    writeln(format("Progress: %d/%d image(s)", processedCount, totalTasks));
+    writeln(format("Progress: %d/%d file(s)", processedCount, totalTasks));
   }
 }
 
@@ -583,15 +618,30 @@ unittest {
   const string outPath = tmp.subPath("out.txt");
   {
     File f = File(outPath, "w");
-    printFileList(f, "Images to generate", null);
-    printFileList(f, "Images to generate", planned);
-    printFileList(f, "Failed images", sortUniquePaths(["bad.jpg", "bad.jpg"]));
+    printFileList(f, "Files to generate", null);
+    printFileList(f, "Files to generate", planned);
+    printFileList(f, "Failed files", sortUniquePaths(["bad.jpg", "bad.jpg"]));
   }
   const string expected =
-    "Images to generate (2):\n" ~
+    "Files to generate (2):\n" ~
     "  photos/a.png\n" ~
     "  photos/z.jpg\n" ~
-    "Failed images (1):\n" ~
+    "Failed files (1):\n" ~
     "  bad.jpg\n";
   assert(readText(outPath) == expected);
+
+  GenerateArgs parsedMedia;
+  assert(parseGenerateArgs(["generate", "--all"], parsedMedia));
+  assert(parsedMedia.media == MediaFilter.all);
+  assert(parseGenerateArgs(
+    ["generate", "--all", "--media", "image"], parsedMedia
+  ));
+  assert(parsedMedia.media == MediaFilter.image);
+  assert(parseGenerateArgs(
+    ["generate", "--all", "--media", "video"], parsedMedia
+  ));
+  assert(parsedMedia.media == MediaFilter.video);
+  assert(!parseGenerateArgs(
+    ["generate", "--all", "--media", "audio"], parsedMedia
+  ));
 }
