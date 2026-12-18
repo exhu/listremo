@@ -16,37 +16,47 @@ enum ColorMode {
   never
 }
 
+enum AnsiCode : string {
+  bold = "1",
+  header = "1;36",
+  root = "1;35",
+  dir = "1;34",
+  size = "33",
+  hash = "2;37",
+  date = "32"
+}
+
 struct Styler {
   string wrap(string text, string code) const @safe pure nothrow {
     return enabled ? "\033[" ~ code ~ "m" ~ text ~ "\033[0m" : text;
   }
 
   string bold(string s) const @safe pure nothrow {
-    return wrap(s, "1");
+    return wrap(s, AnsiCode.bold);
   }
 
   string header(string s) const @safe pure nothrow {
-    return wrap(s, "1;36");
+    return wrap(s, AnsiCode.header);
   }
 
   string root(string s) const @safe pure nothrow {
-    return wrap(s, "1;35");
+    return wrap(s, AnsiCode.root);
   }
 
   string dir(string s) const @safe pure nothrow {
-    return wrap(s, "1;34");
+    return wrap(s, AnsiCode.dir);
   }
 
   string size(string s) const @safe pure nothrow {
-    return wrap(s, "33");
+    return wrap(s, AnsiCode.size);
   }
 
   string hash(string s) const @safe pure nothrow {
-    return wrap(s, "2;37");
+    return wrap(s, AnsiCode.hash);
   }
 
   string date(string s) const @safe pure nothrow {
-    return wrap(s, "32");
+    return wrap(s, AnsiCode.date);
   }
 
   bool enabled;

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.18.4
+
+- Split `HtmlTreeNode` in `output/html.d` into directory nodes (`HtmlDirNode`)
+  and lightweight POD file leaves (`HtmlFileLeaf`), replaced `splitPath` with
+  zero-allocation `std.algorithm.iteration.splitter`, and formatted node
+  metadata via stack buffers.
+- Added stack-buffer formatters (`formatSizeHumanBuf`, `formatUnixTimeBuf`,
+  `formatIso8601Buf`) in `output/units.d` and `AnsiCode` constants in
+  `output/options.d`.
+- Streamed console tables, entry paths, and CSV fields directly to output
+  streams in `output/console.d` and `output/csv.d` to avoid per-row temporary
+  string allocations.
+
 ## 0.18.3
 
 - Consolidated SQLite connection setup (`openReadOnlyDatabase` in

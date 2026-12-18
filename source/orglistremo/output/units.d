@@ -2,7 +2,7 @@ module orglistremo.output.units;
 
 import core.time : Duration;
 import orglistremo.model : emptyHash;
-import std.format : format;
+import std.format : format, sformat;
 
 package(orglistremo):
 
@@ -27,9 +27,9 @@ string formatFreeSpace(ulong bytes, bool hasFreeSpace) {
   return hasFreeSpace ? formatSizeHuman(bytes) : "-";
 }
 
-string formatSizeHuman(ulong bytes) {
+char[] formatSizeHumanBuf(ulong bytes, ref char[32] buf) {
   if (bytes < 1024) {
-    return format("%d B", bytes);
+    return sformat(buf[], "%d B", bytes);
   }
   static immutable string[] units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
   double d = (cast(double) bytes) / 1024.0;
@@ -38,11 +38,21 @@ string formatSizeHuman(ulong bytes) {
     d /= 1024.0;
     u++;
   }
-  return format("%.2f %s", d, units[u]);
+  return sformat(buf[], "%.2f %s", d, units[u]);
+}
+
+string formatSizeHuman(ulong bytes) {
+  char[32] buf = void;
+  return formatSizeHumanBuf(bytes, buf).idup;
+}
+
+char[] formatUnixTimeBuf(long ts, ref char[32] buf) {
+  return formatTimestampBuf(ts, ' ', buf);
 }
 
 string formatUnixTime(long ts) {
-  return formatTimestamp(ts, ' ');
+  char[32] buf = void;
+  return formatUnixTimeBuf(ts, buf).idup;
 }
 
 string formatLastSync(long ts, bool hasLastSync) {
@@ -52,12 +62,19 @@ string formatLastSync(long ts, bool hasLastSync) {
   return formatUnixTime(ts);
 }
 
+char[] formatIso8601Buf(long unixTs, ref char[32] buf) {
+  if (unixTs <= 0) {
+    return buf[0 .. 0];
+  }
+  return formatTimestampBuf(unixTs, 'T', buf);
+}
 
 string formatIso8601(long unixTs) {
   if (unixTs <= 0) {
     return "";
   }
-  return formatTimestamp(unixTs, 'T');
+  char[32] buf = void;
+  return formatIso8601Buf(unixTs, buf).idup;
 }
 
 string formatDuration(Duration d) {
@@ -82,11 +99,12 @@ string formatDuration(Duration d) {
 
 private:
 
-string formatTimestamp(long ts, char dateTimeSeparator) {
+char[] formatTimestampBuf(long ts, char dateTimeSeparator, ref char[32] buf) {
   import std.datetime.systime : SysTime;
 
   const SysTime st = SysTime.fromUnixTime(ts);
-  return format(
+  return sformat(
+    buf[],
     "%04d-%02d-%02d%c%02d:%02d:%02d",
     st.year,
     cast(int) st.month,

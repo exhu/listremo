@@ -5,10 +5,10 @@ import orglistremo.internal.os : getTerminalWidth, isStdoutTty, isTty;
 import orglistremo.model :
   DuplicateGroup, DuplicateStats, Entry, RootSummary, summarizeDuplicates;
 import orglistremo.output.options :
-  ColorMode, OutputFormat, OutputOptions, Styler;
+  AnsiCode, ColorMode, OutputFormat, OutputOptions, Styler;
 import orglistremo.output.units :
-  formatEntryType, formatFreeSpace, formatHash, formatLastSync,
-  formatSizeHuman, formatUnixTime;
+  formatEntryType, formatHash, formatSizeHuman, formatSizeHumanBuf,
+  formatUnixTimeBuf;
 import orglistremo.sync.progress : SyncPhase, SyncProgress;
 import std.format : format;
 import std.stdio : File, stdout;
@@ -181,35 +181,43 @@ void printConsoleRoots(
     return;
   }
 
-  outStream.writefln(
-    "%s %s %s %s %s %s %s",
-    options.styler.header(format("%-18s", "NAME")),
-    options.styler.header(format("%-25s", "PATH")),
-    options.styler.header(format("%-19s", "LAST SYNC")),
-    options.styler.header(format("%8s", "FILES")),
-    options.styler.header(format("%8s", "DIRS")),
-    options.styler.header(format("%12s", "SIZE")),
-    options.styler.header(format("%12s", "FREE SPACE"))
-  );
+  writeStyledCells(outStream, options.styler, [
+    ConsoleCell("NAME", AnsiCode.header, -18),
+    ConsoleCell("PATH", AnsiCode.header, -25),
+    ConsoleCell("LAST SYNC", AnsiCode.header, -19),
+    ConsoleCell("FILES", AnsiCode.header, 8),
+    ConsoleCell("DIRS", AnsiCode.header, 8),
+    ConsoleCell("SIZE", AnsiCode.header, 12),
+    ConsoleCell("FREE SPACE", AnsiCode.header, 12)
+  ]);
 
+  char[32] sizeBuf = void;
+  char[32] freeBuf = void;
+  char[32] syncBuf = void;
   foreach (ref const s; summaries) {
-    const string rawSize = formatSizeHuman(s.totalSize);
-    const string syncTimeStr = formatLastSync(
-      s.root.lastSync, s.root.hasLastSync
+    const char[] rawSize = formatSizeHumanBuf(s.totalSize, sizeBuf);
+    const char[] syncStr = s.root.hasLastSync
+      ? formatUnixTimeBuf(s.root.lastSync, syncBuf)
+      : "never";
+    const char[] freeStr = s.root.hasFreeSpace
+      ? formatSizeHumanBuf(s.root.freeSpace, freeBuf)
+      : "-";
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(s.root.name, AnsiCode.root, -18)
     );
-    const string freeStr = formatFreeSpace(
-      s.root.freeSpace, s.root.hasFreeSpace
+    outStream.writef(" %-25s ", s.root.path);
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(syncStr, AnsiCode.date, -19)
     );
-    outStream.writefln(
-      "%s %s %s %s %s %s %s",
-      options.styler.root(format("%-18s", s.root.name)),
-      format("%-25s", s.root.path),
-      options.styler.date(format("%-19s", syncTimeStr)),
-      format("%8d", s.fileCount),
-      format("%8d", s.dirCount),
-      options.styler.size(format("%12s", rawSize)),
-      options.styler.size(format("%12s", freeStr))
+    outStream.writef(" %8d %8d ", s.fileCount, s.dirCount);
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(rawSize, AnsiCode.size, 12)
     );
+    outStream.write(' ');
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(freeStr, AnsiCode.size, 12)
+    );
+    outStream.writeln();
   }
 }
 
@@ -223,34 +231,42 @@ void printConsoleEntries(
     return;
   }
 
-  outStream.writefln(
-    "%s %s %s %s %s",
-    options.styler.header(format("%-4s", "TYPE")),
-    options.styler.header(format("%-12s", "SIZE")),
-    options.styler.header(format("%-19s", "MODIFIED")),
-    options.styler.header(format("%-14s", "SHA256")),
-    options.styler.header("PATH")
-  );
+  writeStyledCells(outStream, options.styler, [
+    ConsoleCell("TYPE", AnsiCode.header, -4),
+    ConsoleCell("SIZE", AnsiCode.header, -12),
+    ConsoleCell("MODIFIED", AnsiCode.header, -19),
+    ConsoleCell("SHA256", AnsiCode.header, -14),
+    ConsoleCell("PATH", AnsiCode.header, 0)
+  ]);
 
+  char[32] sizeBuf = void;
+  char[32] mtimeBuf = void;
   foreach (ref const e; entries) {
     const string typeStr = formatEntryType(e.isDir);
-    const string pathStr = formatEntryPath(e, options.styler);
     const string hStr = formatHash(e.sha256, options.fullHash);
-    const string sizeStr = formatSizeHuman(e.size);
-    const string mtimeStr = formatUnixTime(e.mtime);
+    const char[] sizeStr = formatSizeHumanBuf(e.size, sizeBuf);
+    const char[] mtimeStr = formatUnixTimeBuf(e.mtime, mtimeBuf);
 
-    const string typeCol = e.isDir
-      ? options.styler.dir(format("%-4s", typeStr))
-      : format("%-4s", typeStr);
-
-    outStream.writefln(
-      "%s %s %s %s %s",
-      typeCol,
-      options.styler.size(format("%-12s", sizeStr)),
-      options.styler.date(format("%-19s", mtimeStr)),
-      options.styler.hash(format("%-14s", hStr)),
-      pathStr
+    writeStyledCell(
+      outStream,
+      options.styler,
+      ConsoleCell(typeStr, e.isDir ? AnsiCode.dir : null, -4)
     );
+    outStream.write(' ');
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(sizeStr, AnsiCode.size, -12)
+    );
+    outStream.write(' ');
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(mtimeStr, AnsiCode.date, -19)
+    );
+    outStream.write(' ');
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(hStr, AnsiCode.hash, -14)
+    );
+    outStream.write(' ');
+    writeEntryPath(outStream, e, options.styler);
+    outStream.writeln();
   }
 }
 
@@ -265,32 +281,46 @@ void printConsoleDuplicates(
   }
 
   const DuplicateStats stats = summarizeDuplicates(groups);
+  char[32] sizeBuf = void;
 
   foreach (ref const g; groups) {
     const string typeStr = formatEntryType(g.isDir);
     const string hStr = formatHash(g.sha256, options.fullHash);
-    const string sizeStr = formatSizeHuman(g.size);
+    const char[] sizeStr = formatSizeHumanBuf(g.size, sizeBuf);
 
-    outStream.writefln(
-      "[%s] SHA256: %s | Size: %s (%d copies)",
-      g.isDir ? options.styler.dir(typeStr) : typeStr,
-      options.styler.hash(hStr),
-      options.styler.size(sizeStr),
-      g.entries.length
+    outStream.write('[');
+    writeStyledCell(
+      outStream,
+      options.styler,
+      ConsoleCell(typeStr, g.isDir ? AnsiCode.dir : null)
     );
+    outStream.write("] SHA256: ");
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(hStr, AnsiCode.hash)
+    );
+    outStream.write(" | Size: ");
+    writeStyledCell(
+      outStream, options.styler, ConsoleCell(sizeStr, AnsiCode.size)
+    );
+    outStream.writefln(" (%d copies)", g.entries.length);
 
     foreach (ref const e; g.entries) {
-      const string pathStr = formatEntryPath(e, options.styler);
-      outStream.writefln("  -> %s", pathStr);
+      outStream.write("  -> ");
+      writeEntryPath(outStream, e, options.styler);
+      outStream.writeln();
     }
   }
 
-  outStream.writefln(
-    "\nSummary: %d duplicate group(s), %d wasted copies (%s recoverable)",
+  const char[] wastedStr = formatSizeHumanBuf(stats.duplicateBytes, sizeBuf);
+  outStream.writef(
+    "\nSummary: %d duplicate group(s), %d wasted copies (",
     stats.groupCount,
-    stats.duplicateCopies,
-    options.styler.size(formatSizeHuman(stats.duplicateBytes))
+    stats.duplicateCopies
   );
+  writeStyledCell(
+    outStream, options.styler, ConsoleCell(wastedStr, AnsiCode.size)
+  );
+  outStream.writeln(" recoverable)");
 }
 
 void printConsoleUnique(
@@ -308,6 +338,80 @@ void printConsoleUnique(
 }
 
 private:
+
+struct ConsoleCell {
+  const(char)[] text;
+  string ansiCode;
+  int width = 0;
+}
+
+void writeStyledCell(
+  File outStream,
+  in Styler styler,
+  in ConsoleCell cell
+) {
+  const bool color = styler.enabled && cell.ansiCode.length > 0;
+  if (color) {
+    outStream.write("\033[", cell.ansiCode, "m");
+  }
+  if (cell.width == 0) {
+    outStream.write(cell.text);
+  } else {
+    outStream.writef("%*s", cell.width, cell.text);
+  }
+  if (color) {
+    outStream.write("\033[0m");
+  }
+}
+
+void writeStyledCells(
+  File outStream,
+  in Styler styler,
+  in ConsoleCell[] cells
+) {
+  foreach (i, ref const cell; cells) {
+    if (i > 0) {
+      outStream.write(' ');
+    }
+    writeStyledCell(outStream, styler, cell);
+  }
+  outStream.writeln();
+}
+
+void writeEntryPath(File outStream, in Entry e, in Styler styler) {
+  if (e.rootName.length > 0) {
+    writeStyledCell(
+      outStream, styler, ConsoleCell(e.rootName, AnsiCode.root)
+    );
+    if (e.isDir) {
+      if (e.relPath == "." || e.relPath.length == 0) {
+        writeStyledCell(outStream, styler, ConsoleCell(":/", AnsiCode.dir));
+        return;
+      }
+      outStream.write(":/");
+      if (styler.enabled) {
+        outStream.write("\033[", AnsiCode.dir, "m", e.relPath, "/\033[0m");
+      } else {
+        outStream.write(e.relPath, '/');
+      }
+      return;
+    }
+    outStream.write(":/", e.relPath);
+    return;
+  }
+
+  if (e.isDir) {
+    if (e.relPath == "." || e.relPath.length == 0) {
+      writeStyledCell(outStream, styler, ConsoleCell("/", AnsiCode.dir));
+    } else if (styler.enabled) {
+      outStream.write("\033[", AnsiCode.dir, "m", e.relPath, "/\033[0m");
+    } else {
+      outStream.write(e.relPath, '/');
+    }
+    return;
+  }
+  outStream.write(e.relPath);
+}
 
 size_t countCodePoints(string s) @safe pure nothrow @nogc {
   size_t count = 0;

@@ -7,7 +7,7 @@ import orglistremo.model :
 import orglistremo.output.options : OutputOptions;
 import orglistremo.output.units :
   formatEntryType, formatFreeSpace, formatHash, formatLastSync,
-  formatSizeHuman, formatUnixTime;
+  formatSizeHuman, formatSizeHumanBuf, formatUnixTimeBuf;
 import std.format : format;
 import std.stdio : File, stdout;
 
@@ -168,52 +168,58 @@ struct HtmlWriter {
   OutputOptions options;
 }
 
-final class HtmlTreeNode {
-  this(string name, bool isDir) {
+struct HtmlNodeMeta {
+  ulong size;
+  long mtime;
+  string sha256;
+  bool hasMeta;
+}
+
+struct HtmlFileLeaf {
+  string name;
+  HtmlNodeMeta meta;
+}
+
+final class HtmlDirNode {
+  this(string name) {
     this.name = name;
-    this.isDir = isDir;
   }
 
   void setMeta(in Entry e) {
-    this.size = e.size;
-    this.mtime = e.mtime;
-    this.sha256 = e.sha256;
-    this.hasMeta = true;
+    meta = HtmlNodeMeta(e.size, e.mtime, e.sha256, true);
   }
 
-  HtmlTreeNode getOrCreateDir(string dirName) {
+  HtmlDirNode getOrCreateDir(string dirName) {
     if (const idx = dirName in dirIndexByName) {
       return dirs[*idx];
     }
-    HtmlTreeNode newNode = new HtmlTreeNode(dirName, true);
+    HtmlDirNode newNode = new HtmlDirNode(dirName);
     const size_t newIdx = dirs.length;
     dirs ~= newNode;
     dirIndexByName[dirName] = newIdx;
     return newNode;
   }
 
-  void addFile(HtmlTreeNode fileNode) {
-    files ~= fileNode;
+  void addFile(in HtmlFileLeaf fileLeaf) {
+    files ~= fileLeaf;
   }
 
   void sortChildren() {
     import std.algorithm.sorting : sort;
 
     dirs.sort!((a, b) => a.name < b.name);
-    files.sort!((a, b) => a.name < b.name);
+    files.sort!(
+      (ref const HtmlFileLeaf a, ref const HtmlFileLeaf b) => a.name < b.name
+    );
     foreach (d; dirs) {
       d.sortChildren();
     }
   }
 
   string name;
-  bool isDir;
-  ulong size;
-  long mtime;
-  string sha256;
-  bool hasMeta;
-  HtmlTreeNode[] dirs;
-  HtmlTreeNode[] files;
+  HtmlNodeMeta meta;
+  HtmlDirNode[] dirs;
+  HtmlFileLeaf[] files;
 
 private:
   size_t[string] dirIndexByName;
@@ -221,7 +227,7 @@ private:
 
 struct HtmlTreeRoot {
   string rootName;
-  HtmlTreeNode rootNode;
+  HtmlDirNode rootNode;
 }
 
 struct PageHeader {
@@ -352,16 +358,16 @@ void renderEntryTrees(
 }
 
 HtmlTreeRoot[] buildHtmlTree(in Entry[] entries) {
-  HtmlTreeNode[string] rootMap;
+  HtmlDirNode[string] rootMap;
   string[] rootOrder;
 
   foreach (ref const e; entries) {
     const string rName = e.rootName.length > 0 ? e.rootName : "/";
     if (rName !in rootMap) {
-      rootMap[rName] = new HtmlTreeNode(rName, true);
+      rootMap[rName] = new HtmlDirNode(rName);
       rootOrder ~= rName;
     }
-    HtmlTreeNode rootNode = rootMap[rName];
+    HtmlDirNode rootNode = rootMap[rName];
 
     if (e.relPath == "." || e.relPath.length == 0) {
       rootNode.setMeta(e);
@@ -372,54 +378,40 @@ HtmlTreeRoot[] buildHtmlTree(in Entry[] entries) {
   }
 
   HtmlTreeRoot[] result;
+  result.reserve(rootOrder.length);
   foreach (rName; rootOrder) {
-    HtmlTreeNode rootNode = rootMap[rName];
+    HtmlDirNode rootNode = rootMap[rName];
     rootNode.sortChildren();
     result ~= HtmlTreeRoot(rName, rootNode);
   }
   return result;
 }
 
-void insertEntry(HtmlTreeNode rootNode, in Entry e) {
-  const string[] parts = splitPath(e.relPath);
-  if (parts.length == 0) {
+void insertEntry(HtmlDirNode rootNode, in Entry e) {
+  import std.algorithm.iteration : splitter;
+
+  HtmlDirNode current = rootNode;
+  string lastPart;
+  foreach (string part; e.relPath.splitter('/')) {
+    if (part.length == 0) {
+      continue;
+    }
+    if (lastPart.length > 0) {
+      current = current.getOrCreateDir(lastPart);
+    }
+    lastPart = part;
+  }
+  if (lastPart.length == 0) {
     return;
   }
 
-  HtmlTreeNode current = rootNode;
-  for (size_t i = 0; i + 1 < parts.length; i++) {
-    current = current.getOrCreateDir(parts[i]);
-  }
-
-  const string lastName = parts[$ - 1];
   if (e.isDir) {
-    HtmlTreeNode dirNode = current.getOrCreateDir(lastName);
+    HtmlDirNode dirNode = current.getOrCreateDir(lastPart);
     dirNode.setMeta(e);
   } else {
-    HtmlTreeNode fileNode = new HtmlTreeNode(lastName, false);
-    fileNode.setMeta(e);
-    current.addFile(fileNode);
+    const HtmlNodeMeta meta = HtmlNodeMeta(e.size, e.mtime, e.sha256, true);
+    current.addFile(HtmlFileLeaf(lastPart, meta));
   }
-}
-
-string[] splitPath(string p) {
-  string[] parts;
-  size_t start = 0;
-  while (start < p.length && p[start] == '/') {
-    start++;
-  }
-  for (size_t i = start; i < p.length; i++) {
-    if (p[i] == '/') {
-      if (i > start) {
-        parts ~= p[start .. i];
-      }
-      start = i + 1;
-    }
-  }
-  if (start < p.length) {
-    parts ~= p[start .. $];
-  }
-  return parts;
 }
 
 void renderTreeRoot(
@@ -437,7 +429,7 @@ void renderTreeRoot(
 }
 
 void renderDirectoryNode(
-  in HtmlTreeNode node,
+  in HtmlDirNode node,
   in OutputOptions options,
   File outStream
 ) {
@@ -449,7 +441,7 @@ void renderDirectoryNode(
 }
 
 void renderDirDetails(
-  in HtmlTreeNode node,
+  in HtmlDirNode node,
   string labelHtml,
   HtmlWriter writer
 ) {
@@ -459,14 +451,14 @@ void renderDirDetails(
   outStream.writeln(`        <span class="chevron">&#9654;</span>`);
   outStream.writeln(`        <span class="icon">&#128193;</span>`);
   outStream.writefln(`        <span class="name">%s</span>`, labelHtml);
-  renderNodeMeta(node, writer.options, outStream);
+  renderNodeMeta(node.meta, writer.options, outStream);
   outStream.writeln(`      </summary>`);
   outStream.writeln(`      <ul class="tree-children">`);
 
   foreach (d; node.dirs) {
     renderDirectoryNode(d, writer.options, outStream);
   }
-  foreach (f; node.files) {
+  foreach (ref const f; node.files) {
     renderFileLeaf(f, writer.options, outStream);
   }
 
@@ -475,7 +467,7 @@ void renderDirDetails(
 }
 
 void renderFileLeaf(
-  in HtmlTreeNode node,
+  in HtmlFileLeaf leaf,
   in OutputOptions options,
   File outStream
 ) {
@@ -485,36 +477,36 @@ void renderFileLeaf(
   outStream.writeln(`            <span class="icon">&#128196;</span>`);
   outStream.writefln(
     `            <span class="name">%s</span>`,
-    escapeHtml(node.name)
+    escapeHtml(leaf.name)
   );
 
-  renderNodeMeta(node, options, outStream);
+  renderNodeMeta(leaf.meta, options, outStream);
 
   outStream.writeln(`          </div>`);
   outStream.writeln(`        </li>`);
 }
 
 void renderNodeMeta(
-  in HtmlTreeNode node,
+  in HtmlNodeMeta meta,
   in OutputOptions options,
   File outStream
 ) {
   outStream.writeln(`            <span class="meta">`);
-  if (node.hasMeta) {
-    const string sizeStr = formatSizeHuman(node.size);
-    const string mtimeStr = formatUnixTime(node.mtime);
-    const string hStr = formatHash(node.sha256, options.fullHash);
+  if (meta.hasMeta) {
+    char[32] sizeBuf = void;
+    char[32] mtimeBuf = void;
+    const char[] sizeStr = formatSizeHumanBuf(meta.size, sizeBuf);
+    const char[] mtimeStr = formatUnixTimeBuf(meta.mtime, mtimeBuf);
+    const string hStr = formatHash(meta.sha256, options.fullHash);
     outStream.writefln(
-      `              <span class="meta-size">%s</span>`,
-      escapeHtml(sizeStr)
+      `              <span class="meta-size">%s</span>`, sizeStr
     );
     outStream.writefln(
-      `              <span class="meta-mtime">%s</span>`,
-      escapeHtml(mtimeStr)
+      `              <span class="meta-mtime">%s</span>`, mtimeStr
     );
     outStream.writefln(
       `              <span class="meta-hash" title="%s">%s</span>`,
-      escapeHtml(node.sha256), escapeHtml(hStr)
+      escapeHtml(meta.sha256), escapeHtml(hStr)
     );
   } else {
     outStream.writeln(`              <span class="meta-size">-</span>`);
@@ -564,15 +556,10 @@ unittest {
   assert(escapeHtml("<b>\"one\" & 'two'</b>") ==
     "&lt;b&gt;&quot;one&quot; &amp; &#39;two&#39;&lt;/b&gt;");
 
-  // Test splitPath
-  assert(splitPath("a/b/c") == ["a", "b", "c"]);
-  assert(splitPath("/a/b/c/") == ["a", "b", "c"]);
-  assert(splitPath("file.txt") == ["file.txt"]);
-
-  // Test buildHtmlTree
+  // Test buildHtmlTree (including leading/trailing slashes)
   Entry[] entries = [
     Entry(1, 1, "r1", ".", null, "r1", true, 1000, 100, "dir_hash"),
-    Entry(2, 1, "r1", "docs", ".", "docs", true, 600, 100, "docs_hash"),
+    Entry(2, 1, "r1", "/docs/", ".", "docs", true, 600, 100, "docs_hash"),
     Entry(
       3, 1, "r1", "docs/a.txt", "docs", "a.txt", false, 300, 100, "a_hash"
     ),
