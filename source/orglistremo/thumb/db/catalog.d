@@ -155,6 +155,33 @@ bool[string] loadAllCatalogImageHashes(ref Database catalogDb) {
   return hashes;
 }
 
+string[] loadCatalogPathsForHashes(
+  ref Database catalogDb,
+  in bool[string] hashes
+) {
+  if (hashes.length == 0) {
+    return null;
+  }
+  Appender!(string[]) paths;
+  Statement stmt = catalogDb.prepare(`
+    SELECT r.name, e.rel_path, e.sha256
+    FROM entries e
+    JOIN roots r ON r.id = e.root_id
+    WHERE e.is_dir = 0 AND e.size > 0 AND e.sha256 != ?
+    ORDER BY r.name ASC, e.rel_path ASC;
+  `);
+  stmt.bind(1, emptyHash);
+  foreach (Row row; stmt.execute()) {
+    const string sha = row.peek!(string, PeekMode.slice)(2);
+    if ((sha in hashes) !is null) {
+      const string rootName = row.peek!(string, PeekMode.slice)(0);
+      const string relPath = row.peek!(string, PeekMode.slice)(1);
+      paths.put(rootName ~ ":/" ~ relPath);
+    }
+  }
+  return paths.data;
+}
+
 private:
 
 ThumbCandidate[] mergeCandidates(
@@ -222,4 +249,18 @@ unittest {
   assert((h1 in allRefs) !is null);
   assert((h2 in allRefs) !is null);
   assert(("0" in allRefs) is null);
+
+  Entry eDir = makeEntry(EntryParams(0, rOn, "on", "sub", true, 0, 1, h1));
+  Entry eSub = makeEntry(
+    EntryParams(0, rOn, "on", "sub/a.png", false, 10, 1, h1)
+  );
+  entryRepo.saveSyncEntries(rOn, [eOn, eTxt, eEmpty, eDir, eSub], 2);
+
+  bool[string] emptySet;
+  assert(loadCatalogPathsForHashes(db, emptySet).length == 0);
+  const bool[string] wanted = [h1: true];
+  assert(
+    loadCatalogPathsForHashes(db, wanted) ==
+    ["off:/a.jpg", "on:/b.JPG", "on:/sub/a.png"]
+  );
 }

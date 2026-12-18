@@ -48,6 +48,7 @@ void printThumbUsage() {
   writeln(
     "  status                 Show thumbnail DB stats and coverage"
   );
+  writeln("    --paths              List catalog paths that have thumbnails");
   writeln("  export <sha256>        Export a thumbnail or print its file path");
   writeln("    --size <N>           Thumbnail size (default 256)");
   writeln("    --format <fmt>       webp (default), jpeg, png, jxl");

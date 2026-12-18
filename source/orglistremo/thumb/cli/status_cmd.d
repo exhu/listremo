@@ -4,16 +4,20 @@ import d2sqlite3 : Database;
 import orglistremo.cli.args : ArgCursor;
 import orglistremo.thumb.cli.context : ThumbContext;
 import orglistremo.thumb.db.catalog :
-  loadAllCatalogImageHashes, loadAllReferencedHashes, openCatalogReadOnly;
+  loadAllCatalogImageHashes, loadAllReferencedHashes,
+  loadCatalogPathsForHashes, openCatalogReadOnly;
 import orglistremo.thumb.db.repo : ThumbRepository;
 import orglistremo.thumb.model :
   ThumbExisting, ThumbKey, ThumbStats, ThumbStatsRow;
-import std.stdio : stderr, writefln, writeln;
+import std.stdio : File, stderr, stdout, writefln, writeln;
+
+struct StatusArgs {
+  bool showPaths;
+}
 
 int handleThumbStatusCommand(ref ThumbContext ctx, string[] args) {
-  ArgCursor cur = ArgCursor(args);
-  if (!cur.empty()) {
-    stderr.writefln("Unexpected argument '%s' for status.", cur.front());
+  StatusArgs parsed;
+  if (!parseStatusArgs(args, parsed)) {
     return 1;
   }
 
@@ -49,15 +53,39 @@ int handleThumbStatusCommand(ref ThumbContext ctx, string[] args) {
     }
   }
 
-  printCatalogCoverage(ctx, repo);
-  return 0;
+  return printCatalogCoverage(ctx, repo, parsed.showPaths) ? 0 : 1;
 }
 
 private:
 
-void printCatalogCoverage(ref ThumbContext ctx, ref ThumbRepository repo) {
+bool parseStatusArgs(string[] args, out StatusArgs parsed) {
+  ArgCursor cur = ArgCursor(args);
+  while (!cur.empty()) {
+    if (cur.matchFlag("--paths")) {
+      parsed.showPaths = true;
+    } else if (cur.isOption()) {
+      stderr.writefln("Unknown flag '%s' for status.", cur.front());
+      return false;
+    } else {
+      stderr.writefln("Unexpected argument '%s' for status.", cur.front());
+      return false;
+    }
+  }
+  return true;
+}
+
+bool printCatalogCoverage(
+  ref ThumbContext ctx,
+  ref ThumbRepository repo,
+  bool showPaths
+) {
   if (ctx.catalogDbPath.length == 0 || ctx.catalogDbPath == ":memory:") {
-    return;
+    if (showPaths) {
+      writeln();
+      writeln("Catalog:      unavailable (no catalog database configured)");
+      return false;
+    }
+    return true;
   }
   Database catalogDb;
   string errMsg;
@@ -66,7 +94,7 @@ void printCatalogCoverage(ref ThumbContext ctx, ref ThumbRepository repo) {
       )) {
     writeln();
     writefln("Catalog:      unavailable (%s)", errMsg);
-    return;
+    return !showPaths;
   }
   scope (exit) {
     catalogDb.close();
@@ -77,8 +105,10 @@ void printCatalogCoverage(ref ThumbContext ctx, ref ThumbRepository repo) {
   const ThumbExisting[ThumbKey] existing = repo.loadAllExisting();
 
   bool[string] coveredHashes;
+  bool[string] thumbHashes;
   size_t unreferencedRows = 0;
   foreach (ref const ThumbKey key, ref const ThumbExisting _ex; existing) {
+    thumbHashes[key.sha256] = true;
     if ((key.sha256 in imageHashes) !is null) {
       coveredHashes[key.sha256] = true;
     }
@@ -96,4 +126,43 @@ void printCatalogCoverage(ref ThumbContext ctx, ref ThumbRepository repo) {
     missingHashes
   );
   writefln("Unreferenced: %d thumbnail row(s)", unreferencedRows);
+
+  if (showPaths) {
+    const string[] paths = loadCatalogPathsForHashes(catalogDb, thumbHashes);
+    printThumbPaths(stdout, paths);
+  }
+  return true;
+}
+
+void printThumbPaths(File output, in string[] paths) {
+  output.writeln();
+  output.writefln("Paths with thumbnails (%d):", paths.length);
+  foreach (string path; paths) {
+    output.writefln("  %s", path);
+  }
+}
+
+unittest {
+  import orglistremo.internal.testutil : TempDir;
+  import std.file : readText;
+
+  StatusArgs parsed;
+  assert(parseStatusArgs(["status"], parsed) && !parsed.showPaths);
+  assert(parseStatusArgs(["status", "--paths"], parsed) && parsed.showPaths);
+  assert(!parseStatusArgs(["status", "--unknown"], parsed));
+  assert(!parseStatusArgs(["status", "extra"], parsed));
+
+  TempDir tmp = TempDir("thumb_status_print");
+  const string outPath = tmp.subPath("out.txt");
+  {
+    File f = File(outPath, "w");
+    printThumbPaths(f, null);
+    printThumbPaths(f, ["off:/a.jpg", "on:/dir/b.png"]);
+  }
+  const string expected =
+    "\nPaths with thumbnails (0):\n" ~
+    "\nPaths with thumbnails (2):\n" ~
+    "  off:/a.jpg\n" ~
+    "  on:/dir/b.png\n";
+  assert(readText(outPath) == expected);
 }

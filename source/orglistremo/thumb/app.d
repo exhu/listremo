@@ -169,6 +169,23 @@ unittest {
   assert(runThumbApp(["listremo-thumb", "help"]) == 0);
   assert(runThumbApp(["listremo-thumb", "unknown"]) == 1);
 
+  {
+    TempDir statusTmp = TempDir("thumb_status_cli");
+    const string sThumbs = statusTmp.subPath("thumbs.db");
+    const string sMissing = statusTmp.subPath("missing.db");
+    assert(runThumbApp([
+      "listremo-thumb", "--db", sMissing, "--thumbs-db", sThumbs, "status"
+    ]) == 0);
+    assert(runThumbApp([
+      "listremo-thumb", "--db", sMissing, "--thumbs-db", sThumbs,
+      "status", "--paths"
+    ]) == 1);
+    assert(runThumbApp([
+      "listremo-thumb", "--db", sMissing, "--thumbs-db", sThumbs,
+      "status", "--bogus"
+    ]) == 1);
+  }
+
   if (!isExecutableAvailable("ffmpeg")) {
     return;
   }
@@ -252,10 +269,14 @@ unittest {
   ]) == 0);
   assert(exists(exported) && getSize(exported) > 0);
 
-  // Status succeeds
+  // Status succeeds (with and without --paths)
   assert(runThumbApp([
     "listremo-thumb", "--db", catDbPath, "--thumbs-db", thumbsDbPath,
     "--data-dir", dataDir, "status"
+  ]) == 0);
+  assert(runThumbApp([
+    "listremo-thumb", "--db", catDbPath, "--thumbs-db", thumbsDbPath,
+    "--data-dir", dataDir, "status", "--paths"
   ]) == 0);
 
   // Removing online root keeps thumbnails (offline root still refs sha)

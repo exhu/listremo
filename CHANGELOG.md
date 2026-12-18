@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.2
+
+- Added `--paths` option to `listremo-thumb status` to append a
+  `Paths with thumbnails (N):` section listing all cataloged file paths
+  (`root:/rel/path`) whose `sha256` has at least one thumbnail, ordered by root
+  and relative path. Exits with status `1` if the catalog DB is unavailable
+  when `--paths` is specified.
+
 ## 0.19.1
 
 - Updated `listremo-thumb generate --dry-run` to print a sorted
