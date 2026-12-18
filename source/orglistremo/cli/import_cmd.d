@@ -4,8 +4,7 @@ import core.time : Duration, MonoTime;
 import d2sqlite3 : Database;
 import orglistremo.cli.args : ArgCursor;
 import orglistremo.cli.context :
-  backupIfRequested, BackupRequest, BackupRequestBuilder, DbContext,
-  requireWritable;
+  backupIfRequested, BackupOptions, DbContext, requireWritable;
 import orglistremo.cli.roots :
   MultiRootQuery, resolveRoots, RootLookupOptions;
 import orglistremo.db.connection : readDbSchemaVersion;
@@ -200,12 +199,9 @@ int handleImportCommand(
     return 1;
   }
 
-  const BackupRequest bkpReq = BackupRequestBuilder(ctx)
-    .withNoBackup(importArgs.noBackup)
-    .withOptions(opts)
-    .withActionName("Import")
-    .build();
-  if (!backupIfRequested(bkpReq)) {
+  if (!backupIfRequested(
+    ctx, BackupOptions(importArgs.noBackup, opts, "Import")
+  )) {
     return 1;
   }
 

@@ -2,7 +2,7 @@ module orglistremo.cli.migrate_cmd;
 
 import orglistremo.cli.args : ArgCursor;
 import orglistremo.cli.context :
-  backupIfRequested, BackupRequest, BackupRequestBuilder, DbContext;
+  backupIfRequested, BackupOptions, DbContext;
 import orglistremo.db.migration : migrateDatabase;
 import orglistremo.db.schema_version : schemaVersion;
 import orglistremo.output.options : info, OutputOptions;
@@ -61,11 +61,7 @@ int handleMigrateCommand(
     return 1;
   }
 
-  const BackupRequest bkpReq = BackupRequestBuilder(ctx)
-    .withNoBackup(migrateArgs.noBackup)
-    .withOptions(opts)
-    .build();
-  if (!backupIfRequested(bkpReq)) {
+  if (!backupIfRequested(ctx, BackupOptions(migrateArgs.noBackup, opts))) {
     return 1;
   }
 

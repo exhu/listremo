@@ -182,7 +182,7 @@ void sortEntries(Entry[] entries, SortField sortField) {
 
   switch (sortField) {
     case SortField.size:
-      entries.sort!((a, b) {
+      entries.sort!((ref const Entry a, ref const Entry b) {
         if (a.size != b.size) {
           return a.size > b.size;
         }
@@ -192,7 +192,7 @@ void sortEntries(Entry[] entries, SortField sortField) {
       });
       break;
     case SortField.mtime:
-      entries.sort!((a, b) {
+      entries.sort!((ref const Entry a, ref const Entry b) {
         if (a.mtime != b.mtime) {
           return a.mtime > b.mtime;
         }
@@ -203,7 +203,7 @@ void sortEntries(Entry[] entries, SortField sortField) {
       break;
     case SortField.path:
     default:
-      entries.sort!((a, b) {
+      entries.sort!((ref const Entry a, ref const Entry b) {
         return (a.rootName != b.rootName)
           ? (a.rootName < b.rootName)
           : (a.relPath < b.relPath);

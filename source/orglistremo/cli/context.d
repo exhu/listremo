@@ -72,64 +72,29 @@ bool promptBackupPath(
   }
 }
 
-struct BackupRequest {
-  Database* db;
-  string dbPath;
+struct BackupOptions {
   bool noBackup;
   OutputOptions opts;
   string actionName = "Migration";
 }
 
-struct BackupRequestBuilder {
-  this(ref DbContext ctx) {
-    this.db = &ctx.db;
-    this.dbPath = ctx.dbPath;
-  }
-
-  ref BackupRequestBuilder withNoBackup(bool val) return {
-    this.noBackup = val;
-    return this;
-  }
-
-  ref BackupRequestBuilder withOptions(in OutputOptions val) return {
-    this.opts = val;
-    return this;
-  }
-
-  ref BackupRequestBuilder withActionName(string val) return {
-    this.actionName = val;
-    return this;
-  }
-
-  BackupRequest build() {
-    return BackupRequest(
-      db, dbPath, noBackup, opts, actionName
-    );
-  }
-
-private:
-  Database* db;
-  string dbPath;
-  bool noBackup;
-  OutputOptions opts;
-  string actionName = "Migration";
-}
-
-bool backupIfRequested(in BackupRequest req) {
-  if (req.noBackup || req.dbPath == ":memory:") {
+bool backupIfRequested(ref DbContext ctx, in BackupOptions backupOpts) {
+  if (backupOpts.noBackup || ctx.dbPath == ":memory:") {
     return true;
   }
-  assert(req.db !is null, "Database pointer must not be null");
 
   string backupPath;
-  if (!promptBackupPath(req.dbPath, backupPath, req.actionName)) {
+  if (!promptBackupPath(ctx.dbPath, backupPath, backupOpts.actionName)) {
     return false;
   }
 
   try {
-    writeDatabaseBackup(*cast(Database*) req.db, backupPath);
+    writeDatabaseBackup(ctx.db, backupPath);
     import std.format : format;
-    info(req.opts, format("Saved database backup to '%s'.", backupPath));
+    info(
+      backupOpts.opts,
+      format("Saved database backup to '%s'.", backupPath)
+    );
     return true;
   } catch (Exception e) {
     stderr.writefln(
@@ -146,15 +111,6 @@ unittest {
   assert(requireWritable(rwCtx));
 
   OutputOptions opts;
-  const BackupRequest req1 = BackupRequestBuilder(rwCtx)
-    .withNoBackup(true)
-    .withOptions(opts)
-    .build();
-  assert(backupIfRequested(req1));
-
-  const BackupRequest req2 = BackupRequestBuilder(rwCtx)
-    .withNoBackup(false)
-    .withOptions(opts)
-    .build();
-  assert(backupIfRequested(req2));
+  assert(backupIfRequested(rwCtx, BackupOptions(true, opts)));
+  assert(backupIfRequested(rwCtx, BackupOptions(false, opts)));
 }

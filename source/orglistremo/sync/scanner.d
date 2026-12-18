@@ -7,9 +7,11 @@ import orglistremo.internal.os : getDeviceFreeSpace;
 import orglistremo.model : deriveEntryPath, emptyHash, Entry, Root;
 import orglistremo.pattern : matchesIgnoreList;
 import orglistremo.sync.hasher :
-  ChildRecord, DirectoryHashResult, hashDirectory, hashFile;
+  ChildRecord, defaultHashChunkSize, DirectoryHashResult, FileHasher,
+  hashDirectory;
 import orglistremo.sync.progress :
   SyncIssue, SyncIssueCallback, SyncPhase, SyncProgress, SyncProgressCallback;
+import std.array : Appender;
 import std.datetime.systime : Clock;
 import std.file :
   dirEntries, DirEntry, exists, isDir, isFile, isSymlink, SpanMode,
@@ -47,10 +49,12 @@ SyncResult syncRoot(
   const ref Root root,
   in SyncOptions options = SyncOptions.init
 ) {
-  auto entryRepo = EntryRepository(db);
+  EntryRepository entryRepo = EntryRepository(db);
   validateSyncPreconditions(entryRepo, root, options.force);
 
-  const cachedMap = entryRepo.getFileEntriesMap(root.id);
+  const cachedMap = options.forceHash
+    ? null
+    : entryRepo.getFileEntriesMap(root.id);
   const cachedDirMtimes = options.dryRun
     ? entryRepo.getDirMtimesMap(root.id)
     : null;
@@ -66,15 +70,19 @@ SyncResult syncRoot(
     ignorePatterns,
     options.onProgress,
     options.onIssue,
-    &entryRepo
+    entryRepo,
+    FileHasher(defaultHashChunkSize)
   );
+  if (!options.dryRun && options.batchSize > 0) {
+    ctx.pendingBatch.reserve(options.batchSize);
+  }
   scope (failure) {
     if (!options.dryRun) {
       entryRepo.clearStagedEntries(root.id);
     }
   }
 
-  ctx.scanDir(root.path, ".");
+  ctx.scanDir(root.path, ".", readDirMtime(root.path));
   if (!options.dryRun) {
     finalizeSync(ctx, entryRepo, root);
   }
@@ -89,7 +97,7 @@ void finalizeSync(
   ref EntryRepository entryRepo,
   const ref Root root
 ) {
-  if (ctx.pendingBatch.length > 0) {
+  if (ctx.pendingBatch.data.length > 0) {
     ctx.flushBatch();
   }
   if (ctx.onProgress !is null) {
@@ -152,11 +160,13 @@ struct ScanDirResult {
   ChildRecord record;
 }
 
-struct ScannerContext {
-  invariant {
-    assert(entryRepo !is null);
-  }
+struct ChildPath {
+  string parent;
+  string rel;
+  string name;
+}
 
+struct ScannerContext {
   static string joinRelPath(string parentRelPath, string childName) {
     return (parentRelPath == ".")
       ? childName
@@ -177,19 +187,19 @@ struct ScannerContext {
     if (dryRun) {
       return;
     }
-    pendingBatch ~= entry;
-    if (batchSize > 0 && pendingBatch.length >= batchSize) {
+    pendingBatch.put(entry);
+    if (batchSize > 0 && pendingBatch.data.length >= batchSize) {
       flushBatch();
     }
   }
 
   void flushBatch() {
-    if (pendingBatch.length == 0) {
+    if (pendingBatch.data.length == 0) {
       return;
     }
     try {
-      entryRepo.stageEntriesBatch(rootId, pendingBatch);
-      pendingBatch = null;
+      entryRepo.stageEntriesBatch(rootId, pendingBatch.data);
+      pendingBatch.clear();
     } catch (Exception e) {
       recordIssue(rootName, "Batch staging failed: " ~ e.msg, true);
       throw e;
@@ -204,7 +214,7 @@ struct ScannerContext {
     }
   }
 
-  ScanDirResult scanDir(string diskPath, string relPath) {
+  ScanDirResult scanDir(string diskPath, string relPath, long dirMtime) {
     if (onProgress !is null) {
       const SyncProgress p = makeProgress(SyncPhase.scanning, relPath);
       onProgress(p);
@@ -223,7 +233,7 @@ struct ScannerContext {
       return ScanDirResult(false, ChildRecord.init);
     }
 
-    return ScanDirResult(true, buildDirEntry(diskPath, relPath, children));
+    return ScanDirResult(true, buildDirEntry(dirMtime, relPath, children));
   }
 
   void scanDirEntry(
@@ -246,38 +256,37 @@ struct ScannerContext {
 
     if (entry.isFile) {
       try {
-        children ~= scanFile(entry, relPath, childName);
+        const ChildPath path = ChildPath(relPath, childRelPath, childName);
+        children ~= scanFile(entry, path);
       } catch (Exception e) {
         recordIssue(entry.name, e.msg, false);
       }
     } else if (isDirectory) {
-      const ScanDirResult childRes = scanDir(entry.name, childRelPath);
+      const long childMtime = readEntryMtime(entry);
+      const ScanDirResult childRes = scanDir(
+        entry.name, childRelPath, childMtime
+      );
       if (childRes.success) {
         children ~= childRes.record;
       }
     }
   }
 
-  ChildRecord scanFile(
-    DirEntry entry,
-    string relPath,
-    string childName
-  ) {
-    const string childRelPath = joinRelPath(relPath, childName);
+  ChildRecord scanFile(DirEntry entry, in ChildPath path) {
     const ulong size = entry.size;
     const long mtime = entry.timeLastModified.toUnixTime();
 
-    reportFileScan(childRelPath, size);
+    reportFileScan(path.rel, size);
     const string fileHash = resolveFileHash(
-      entry.name, childRelPath, FileMeta(size, mtime)
+      entry.name, path.rel, FileMeta(size, mtime)
     );
 
     Entry fileEntry;
     fileEntry.rootId = rootId;
     fileEntry.rootName = rootName;
-    fileEntry.relPath = childRelPath;
-    fileEntry.parentPath = relPath;
-    fileEntry.name = childName;
+    fileEntry.relPath = path.rel;
+    fileEntry.parentPath = path.parent;
+    fileEntry.name = path.name;
     fileEntry.isDir = false;
     fileEntry.size = size;
     fileEntry.mtime = mtime;
@@ -287,7 +296,7 @@ struct ScannerContext {
     stats.totalSize += size;
     appendEntry(fileEntry);
 
-    return ChildRecord(childName, false, fileHash, size);
+    return ChildRecord(path.name, false, fileHash, size);
   }
 
   string resolveFileHash(
@@ -323,20 +332,20 @@ struct ScannerContext {
     string childRelPath,
     ulong size
   ) {
-    void onChunk(ulong bytesHashed, ulong totalBytes) {
-      if (onProgress !is null) {
-        SyncProgress p = makeProgress(SyncPhase.hashing, childRelPath);
-        p.totalBytes = stats.totalSize + bytesHashed;
-        p.fileBytesHashed = bytesHashed;
-        p.fileBytesTotal = totalBytes;
-        onProgress(p);
-      }
+    if (onProgress is null) {
+      return fileHasher.hashFile(diskPath, size);
     }
 
-    if (onProgress !is null) {
-      onChunk(0, size);
+    void onChunk(ulong bytesHashed, ulong totalBytes) {
+      SyncProgress p = makeProgress(SyncPhase.hashing, childRelPath);
+      p.totalBytes = stats.totalSize + bytesHashed;
+      p.fileBytesHashed = bytesHashed;
+      p.fileBytesTotal = totalBytes;
+      onProgress(p);
     }
-    return hashFile(diskPath, size, &onChunk);
+
+    onChunk(0, size);
+    return fileHasher.hashFile(diskPath, size, &onChunk);
   }
 
   void recordDryRunDir(string relPath, long dirMtime) {
@@ -354,14 +363,13 @@ struct ScannerContext {
   }
 
   ChildRecord buildDirEntry(
-    string diskPath,
+    long dirMtime,
     string relPath,
     ChildRecord[] children
   ) {
     const DirectoryHashResult hashRes = dryRun
       ? sumDirChildren(children)
       : hashDirectory(children);
-    const long dirMtime = readDirMtime(diskPath);
 
     Entry dirEntry;
     dirEntry.rootId = rootId;
@@ -392,8 +400,9 @@ struct ScannerContext {
   const(string)[] ignorePatterns;
   SyncProgressCallback onProgress;
   SyncIssueCallback onIssue;
-  EntryRepository* entryRepo;
-  Entry[] pendingBatch;
+  EntryRepository entryRepo;
+  FileHasher fileHasher;
+  Appender!(Entry[]) pendingBatch;
   SyncResult stats;
 }
 
@@ -413,6 +422,14 @@ struct FileMeta {
 long readDirMtime(string diskPath) {
   try {
     return timeLastModified(diskPath).toUnixTime();
+  } catch (Exception) {
+    return Clock.currTime.toUnixTime();
+  }
+}
+
+long readEntryMtime(ref DirEntry entry) {
+  try {
+    return entry.timeLastModified.toUnixTime();
   } catch (Exception) {
     return Clock.currTime.toUnixTime();
   }

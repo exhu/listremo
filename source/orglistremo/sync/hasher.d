@@ -20,29 +20,44 @@ struct DirectoryHashResult {
 
 alias HashChunkCallback = void delegate(ulong bytesHashed, ulong totalBytes);
 
+enum size_t defaultHashChunkSize = 1024 * 1024;
+
+struct FileHasher {
+  this(size_t chunkSize) {
+    this.buffer = new ubyte[chunkSize > 0 ? chunkSize : defaultHashChunkSize];
+  }
+
+  string hashFile(
+    string filePath,
+    ulong fileSize,
+    scope HashChunkCallback onChunk = null
+  ) {
+    if (fileSize == 0) {
+      return emptyHash;
+    }
+    if (buffer.length == 0) {
+      buffer = new ubyte[defaultHashChunkSize];
+    }
+    return hashFileWithBuffer(filePath, fileSize, buffer, onChunk);
+  }
+
+private:
+  ubyte[] buffer;
+}
+
 string hashFile(
   string filePath,
   ulong fileSize,
-  HashChunkCallback onChunk = null
+  scope HashChunkCallback onChunk = null
 ) {
   if (fileSize == 0) {
     return emptyHash;
   }
-
-  File file = File(filePath, "rb");
-  SHA256 sha;
-  sha.start();
-
-  ulong bytesHashed = 0;
-  foreach (ubyte[] chunk; file.byChunk(1024 * 1024)) {
-    sha.put(chunk);
-    bytesHashed += chunk.length;
-    if (onChunk !is null) {
-      onChunk(bytesHashed, fileSize);
-    }
-  }
-
-  return sha.finish().toHexString!(LetterCase.lower).idup;
+  const size_t bufSize = fileSize < defaultHashChunkSize
+    ? cast(size_t) fileSize
+    : defaultHashChunkSize;
+  ubyte[] buf = new ubyte[bufSize];
+  return hashFileWithBuffer(filePath, fileSize, buf, onChunk);
 }
 
 /**
@@ -55,7 +70,9 @@ DirectoryHashResult hashDirectory(ChildRecord[] children) {
     return DirectoryHashResult(emptyHash, 0);
   }
 
-  children.sort!((a, b) => a.name < b.name);
+  children.sort!(
+    (ref const ChildRecord a, ref const ChildRecord b) => a.name < b.name
+  );
 
   ulong totalSize = 0;
   SHA256 sha;
@@ -63,13 +80,39 @@ DirectoryHashResult hashDirectory(ChildRecord[] children) {
 
   foreach (ref const child; children) {
     totalSize += child.size;
-    const string typeTag = child.isDir ? "D" : "F";
-    const string line = typeTag ~ ":" ~ child.name ~ ":" ~ child.sha256 ~ "\n";
-    sha.put(cast(const(ubyte)[]) line);
+    sha.put(cast(const(ubyte)[]) (child.isDir ? "D:" : "F:"));
+    sha.put(cast(const(ubyte)[]) child.name);
+    sha.put(cast(const(ubyte)[]) ":");
+    sha.put(cast(const(ubyte)[]) child.sha256);
+    sha.put(cast(const(ubyte)[]) "\n");
   }
 
   const string hashHex = sha.finish().toHexString!(LetterCase.lower).idup;
   return DirectoryHashResult(hashHex, totalSize);
+}
+
+private:
+
+string hashFileWithBuffer(
+  string filePath,
+  ulong fileSize,
+  ubyte[] buffer,
+  scope HashChunkCallback onChunk
+) {
+  File file = File(filePath, "rb");
+  SHA256 sha;
+  sha.start();
+
+  ulong bytesHashed = 0;
+  foreach (ubyte[] chunk; file.byChunk(buffer)) {
+    sha.put(chunk);
+    bytesHashed += chunk.length;
+    if (onChunk !is null) {
+      onChunk(bytesHashed, fileSize);
+    }
+  }
+
+  return sha.finish().toHexString!(LetterCase.lower).idup;
 }
 
 unittest {
@@ -98,6 +141,14 @@ unittest {
   assert(chunkCallCount == 1);
   assert(callbackBytesHashed == 15);
   assert(callbackTotalBytes == 15);
+
+  // Test FileHasher with reusable buffer produces identical hash
+  FileHasher reusable = FileHasher(8);
+  const string reusedHash1 = reusable.hashFile(tmpFile, 15);
+  const string reusedHash2 = reusable.hashFile(tmpFile, 15);
+  assert(reusedHash1 == computedHash);
+  assert(reusedHash2 == computedHash);
+  assert(reusable.hashFile("/dev/null", 0) == emptyHash);
 
   // Test empty directory
   ChildRecord[] emptyChildren;

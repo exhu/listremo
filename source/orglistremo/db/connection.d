@@ -29,6 +29,7 @@ Database openWorkerDatabase(string dbPath, uint busyTimeoutMs = 60_000) {
   Database db = Database(dbPath);
   db.execute("PRAGMA foreign_keys = ON;");
   db.execute(format("PRAGMA busy_timeout = %d;", busyTimeoutMs));
+  db.execute("PRAGMA synchronous = NORMAL;");
   return db;
 }
 
@@ -220,4 +221,5 @@ unittest {
   Database workerDb = openWorkerDatabase(":memory:", 5000);
   assert(workerDb.execute("PRAGMA foreign_keys;").oneValue!int == 1);
   assert(workerDb.execute("PRAGMA busy_timeout;").oneValue!int == 5000);
+  assert(workerDb.execute("PRAGMA synchronous;").oneValue!int == 1);
 }

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.18.1
+
+- Added `FileHasher` with a reusable chunk buffer in `sync/hasher.d`,
+  eliminating per-file 1 MiB GC allocations during hashing, and streamed
+  `hashDirectory` inputs directly into SHA-256 without string concatenation.
+- Marked `HashChunkCallback` as `scope` and skipped progress closure creation
+  when no progress callback is registered.
+- Skipped loading `cachedMap` during `sync --force-hash`, reused the
+  `pendingBatch` `Appender`, avoided duplicate `joinRelPath` and directory
+  `stat` calls, and stored `EntryRepository` by value in `ScannerContext`.
+- Replaced `BackupRequestBuilder` and its `const`-casted `Database*` pointer
+  with `backupIfRequested(ref DbContext, in BackupOptions)`.
+- Updated `sort!` predicates in `cli/query_cmd.d` and `sync/hasher.d` to take
+  `ref const` parameters, capped parallel sync workers to matched roots, fell
+  back to sequential sync for `:memory:` databases, and set
+  `PRAGMA synchronous = NORMAL` on worker connections.
+
 ## 0.18.0
 
 - Added `--dry-run` option to `sync` command to scan storage roots and display

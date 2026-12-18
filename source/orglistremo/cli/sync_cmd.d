@@ -5,8 +5,7 @@ import core.time : MonoTime;
 import d2sqlite3 : Database;
 import orglistremo.cli.args : ArgCursor;
 import orglistremo.cli.context :
-  backupIfRequested, BackupRequest, BackupRequestBuilder, DbContext,
-  requireWritable;
+  backupIfRequested, BackupOptions, DbContext, requireWritable;
 import orglistremo.cli.roots : resolveRoots;
 import orglistremo.db.connection : openWorkerDatabase;
 import orglistremo.db.repo : RootRepository;
@@ -130,9 +129,12 @@ SyncRunResult runParallelSync(
   in Root[] toSync,
   in SyncRunConfig cfg
 ) {
-  const uint numWorkers = (cfg.syncArgs.jobs == 0)
+  import std.algorithm.comparison : min;
+
+  const uint requestedWorkers = (cfg.syncArgs.jobs == 0)
     ? totalCPUs
     : cfg.syncArgs.jobs;
+  const uint numWorkers = min(requestedWorkers, cast(uint) toSync.length);
   auto pool = new TaskPool(numWorkers);
   scope (exit) {
     pool.finish(true);
@@ -299,12 +301,9 @@ bool backupBeforeSync(
   in SyncArgs syncArgs,
   in OutputOptions opts
 ) {
-  const BackupRequest bkpReq = BackupRequestBuilder(ctx)
-    .withNoBackup(syncArgs.noBackup)
-    .withOptions(opts)
-    .withActionName("Sync")
-    .build();
-  return backupIfRequested(bkpReq);
+  return backupIfRequested(
+    ctx, BackupOptions(syncArgs.noBackup, opts, "Sync")
+  );
 }
 
 int executeSyncTargets(
@@ -313,8 +312,11 @@ int executeSyncTargets(
   in SyncRunConfig runCfg
 ) {
   const MonoTime startMono = MonoTime.currTime;
-  const SyncRunResult res = (runCfg.syncArgs.allFlag
-      && runCfg.syncArgs.jobs != 1 && toSync.length > 1)
+  const bool useParallel = runCfg.syncArgs.allFlag
+    && runCfg.syncArgs.jobs != 1
+    && toSync.length > 1
+    && ctx.dbPath != ":memory:";
+  const SyncRunResult res = useParallel
     ? runParallelSync(ctx, toSync, runCfg)
     : runSequentialSync(ctx, toSync, runCfg);
 
