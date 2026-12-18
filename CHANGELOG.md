@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.5
+
+- Updated `duplicates` and `unique` queries in `db/repo.d` to match entries by
+  `(is_dir, size, sha256)` instead of `(is_dir, sha256)`, and updated
+  `groupDuplicates` in `model.d` to require matching `size` as well as type and
+  hash.
+
 ## 0.18.4
 
 - Split `HtmlTreeNode` in `output/html.d` into directory nodes (`HtmlDirNode`)

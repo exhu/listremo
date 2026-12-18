@@ -699,9 +699,9 @@ private:
       " WHERE " ~ filterSql ~
       ") " ~
       "SELECT * FROM scoped_entries " ~
-      "WHERE (is_dir, sha256) IN (" ~
-        "SELECT is_dir, sha256 FROM scoped_entries " ~
-        "GROUP BY is_dir, sha256 " ~
+      "WHERE (is_dir, size, sha256) IN (" ~
+        "SELECT is_dir, size, sha256 FROM scoped_entries " ~
+        "GROUP BY is_dir, size, sha256 " ~
         "HAVING " ~ havingClause ~
       ") " ~
       "ORDER BY size DESC, is_dir, sha256, root_name, rel_path ASC";
@@ -1305,4 +1305,41 @@ unittest {
   const Entry[] interned = entryRepo.listEntriesByRootId(r1);
   assert(interned.length >= 2);
   assert(interned[0].rootName.ptr is interned[1].rootName.ptr);
+
+  // Same hash with different size must not match as duplicate
+  const rSize = rootRepo.addRoot("r_size", "/mnt/size");
+  Entry[] sizeEntries = [
+    Entry(0, rSize, "r_size", ".", null, ".", true, 0, 1000, "h_root"),
+    Entry(0, rSize, "r_size", "a.bin", ".", "a.bin", false, 10, 1000, "h_col"),
+    Entry(0, rSize, "r_size", "b.bin", ".", "b.bin", false, 20, 1000, "h_col"),
+    Entry(0, rSize, "r_size", "d1", ".", "d1", true, 10, 1000, "h_dcol"),
+    Entry(0, rSize, "r_size", "d2", ".", "d2", true, 20, 1000, "h_dcol")
+  ];
+  entryRepo.saveSyncEntries(rSize, sizeEntries, 9500);
+
+  HashQueryFilter fSizeFiles;
+  fSizeFiles.targets = [TargetSpec.parse("r_size")];
+  assert(entryRepo.listDuplicates(fSizeFiles).length == 0);
+  assert(entryRepo.listUnique(fSizeFiles).length == 2);
+
+  HashQueryFilter fSizeDirs;
+  fSizeDirs.targets = [TargetSpec.parse("r_size")];
+  fSizeDirs.typeFilter = EntryType.dir;
+  assert(entryRepo.listDuplicates(fSizeDirs).length == 0);
+
+  HashQueryFilter fSizeAll;
+  fSizeAll.targets = [TargetSpec.parse("r_size")];
+  fSizeAll.typeFilter = EntryType.all;
+  assert(entryRepo.listDuplicates(fSizeAll).length == 0);
+  assert(entryRepo.listUnique(fSizeAll).length == 4);
+
+  // Adding a file matching both hash and size pairs only those two
+  entryRepo.upsertEntriesBatch(rSize, [
+    Entry(0, rSize, "r_size", "c.bin", ".", "c.bin", false, 10, 1000, "h_col")
+  ]);
+  const sizeDups = entryRepo.listDuplicates(fSizeFiles);
+  assert(sizeDups.length == 2);
+  assert(sizeDups[0].relPath == "a.bin" && sizeDups[1].relPath == "c.bin");
+  const sizeUniq = entryRepo.listUnique(fSizeFiles);
+  assert(sizeUniq.length == 1 && sizeUniq[0].relPath == "b.bin");
 }

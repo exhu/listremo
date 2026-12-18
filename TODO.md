@@ -1,5 +1,3 @@
-- duplicates: check file size as well as hash
-
 - does sync display which files changed? need to check hash recalculation and
   reporting
 

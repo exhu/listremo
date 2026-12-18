@@ -236,9 +236,10 @@ struct DuplicateGroup {
 }
 
 /**
- * Groups consecutive entries that share `(isDir, sha256)`.
+ * Groups consecutive entries that share `(isDir, size, sha256)`.
  *
- * Precondition: `entries` must already be sorted by `(isDir, sha256)`.
+ * Precondition: entries sharing `(isDir, size, sha256)` must be contiguous
+ * (for example, sorted by `(size DESC, isDir, sha256)`).
  */
 DuplicateGroup[] groupDuplicates(in Entry[] entries) @safe pure {
   if (entries.length == 0) {
@@ -255,8 +256,9 @@ DuplicateGroup[] groupDuplicates(in Entry[] entries) @safe pure {
   currentEntries.put(entries[0]);
 
   foreach (i; 1 .. entries.length) {
-    if (entries[i].sha256 == currentSha &&
-        entries[i].isDir == currentIsDir) {
+    if (entries[i].isDir == currentIsDir &&
+        entries[i].size == currentSize &&
+        entries[i].sha256 == currentSha) {
       currentEntries.put(entries[i]);
     } else {
       groups.put(
@@ -384,4 +386,14 @@ unittest {
   assert(dupStats.groupCount == 2);
   assert(dupStats.duplicateCopies == 1);
   assert(dupStats.duplicateBytes == 100);
+
+  // Same hash and isDir with different size must not merge
+  Entry e4 = makeEntry("f4.txt", false, 150);
+  e4.sha256 = "abc";
+  const diffSizeGroups = groupDuplicates([e4, e1, e2]);
+  assert(diffSizeGroups.length == 2);
+  assert(diffSizeGroups[0].size == 150);
+  assert(diffSizeGroups[0].entries.length == 1);
+  assert(diffSizeGroups[1].size == 100);
+  assert(diffSizeGroups[1].entries.length == 2);
 }
