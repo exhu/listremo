@@ -11,6 +11,10 @@ directories, computes cryptographic hashes, detects duplicate and unique
 entries across drives or within subtrees, and formats output as readable
 console tables, RFC 4180 CSV streams, or standalone collapsible HTML trees.
 
+The repository also includes `listremo-thumb`, a standalone companion CLI that
+generates and manages image and video thumbnails in a separate SQLite database
+(`thumbs.db`) without modifying the main catalog.
+
 The application answers key questions about cataloged storage:
 - What storage roots exist? (`listremo root list`)
 - What files and directories live on a root or subtree, including their
@@ -37,10 +41,16 @@ The application answers key questions about cataloged storage:
   - Recursive scanning of storage roots.
   - Incremental sync: detects unchanged files by size and modification
     timestamp to reuse existing hashes without re-reading file contents.
+  - Detailed change reporting: lists added, modified, hash-mismatch,
+    metadata-only, and removed files.
+  - Atomic staged syncing with automatic backup prompt (`--no-backup`),
+    cooperative lock protection (`--break-lock`), and an empty-root safety
+    guard (`--force`).
   - Dry-run preview (`--dry-run`) to inspect which paths will be synced or
     ignored without calculating hashes or modifying the database.
   - Force re-hashing support with `--force-hash`.
-  - Synchronize an individual root or all roots at once (`--all`).
+  - Synchronize an individual root, a matching pattern, or all roots at once
+    (`--all`), optionally in parallel (`-j`/`--jobs`).
 - SHA-256 and Merkle directory hashing:
   - Streaming SHA-256 calculation for file contents (empty files hash as "0").
   - Deterministic Merkle tree hashing for directories based on sorted child
@@ -51,22 +61,42 @@ The application answers key questions about cataloged storage:
   - Sort output by path, file size, or modification date.
   - Command alias `files` for `list`.
 - Duplicate and unique detection:
+  - Matches entries by type, size, and SHA-256 hash.
   - Find duplicate files or directories across all roots or scoped to a target.
   - Find unique files or directories across all roots or scoped to a target.
-  - Filter by entry type: files, directories, or all.
+  - Filter by entry type: files, directories, or all (default: `file`).
   - Option to ignore empty files and empty directories (`--skip-empty`).
 - Output formatting:
   - Colorized ANSI console table output with auto-detection for terminals.
   - Compact 8-character hashes by default, or full 64-character SHA-256
     hashes via `--full-hash`.
+  - Write any formatted output directly to a file with `-o`/`--output`
+    (creating parent directories as needed).
   - Machine-readable RFC 4180 compliant CSV export (`--csv` or `--format csv`).
   - Standalone HTML with collapsible directory trees (`--html` or
-    `--format html`), plus optional inline thumbnail previews via
+    `--format html`), plus optional inline clickable thumbnail previews via
     `--thumbs-db` when writing to a file with `-o`/`--output`.
+- Thumbnail generation (`listremo-thumb`):
+  - Opens `listremo.db` read-only and stores thumbnails in a separate
+    `thumbs.db` (plus optional sharded `thumbs_data/` directory).
+  - Supports images and videos (including animated `.gif`) via external
+    `ffmpeg` and `ffprobe`.
+  - Incremental, content-addressed by `(sha256, max_size, format)`; encodes to
+    `webp` (default), `jpeg`, `png`, or `jxl` at multiple sizes or presets
+    without upscaling.
+  - Storage modes: `db` (inline SQLite BLOBs), `dir` (external sharded files),
+    or `mixed` (default, inline up to 100 KiB).
+  - Commands to `generate`, `delete`, `prune`, inspect `status`, `export`, and
+    `migrate` thumbnails.
 - Database and storage:
   - SQLite database backend with Write-Ahead Logging (WAL) and foreign keys.
-  - Configurable database path via `--db <path>`, `LISTREMO_DB` environment
-    variable, or default XDG data path (`~/.local/share/listremo/listremo.db`).
+  - Configurable catalog path via `--db <path>`, `LISTREMO_DB`, or default XDG
+    data path (`$XDG_DATA_HOME/listremo/listremo.db`, falling back to
+    `~/.local/share/listremo/listremo.db`).
+  - Configurable thumbnail database and directory via `--thumbs-db` /
+    `LISTREMO_THUMBS_DB` (default: `thumbs.db` in the same data directory) and
+    `--data-dir` / `--thumbs-data-dir` / `LISTREMO_THUMBS_DIR` (default:
+    sibling `thumbs_data/`).
 
 ## CLI Usage
 
@@ -80,42 +110,56 @@ The application answers key questions about cataloged storage:
 - `--thumbs-db <path>`: Path to `thumbs.db` (read-only) to export thumbnails
   into `<output-without-ext>_img/` for HTML reports. Requires `--html` and
   `-o`/`--output`.
-- `--thumb-size <size>`: Optional exact thumbnail size filter (`tiny`,
-  `normal`, `large`, `xlarge`, `xxlarge`, or pixels). When omitted, selects the
-  closest available size to `256` (preferring larger on ties).
+- `--thumb-size <size>`: Optional exact thumbnail size filter (`tiny`=64,
+  `normal`=128, `large`=256, `xlarge`=512, `xxlarge`=1024, or pixels 1-16384).
+  When omitted, selects the closest available size to `256` (preferring larger
+  on ties).
 - `--thumb-format <fmt>`: Optional exact thumbnail format filter (`webp`,
   `jpeg`/`jpg`, `png`, `jxl`). When omitted, prefers `webp` > `jpeg` > `png` >
   `jxl`.
 - `--thumbs-data-dir <path>`: Optional directory override for external
   thumbnail files (defaults to `LISTREMO_THUMBS_DIR` or sibling `thumbs_data/`).
-- `--color <auto|always|never>`: Control ANSI color rendering.
+- `--color <auto|always|never>`: Control ANSI color rendering (default: `auto`).
 - `--full-hash`: Display full 64-character SHA-256 hashes in console output.
+- `--busy-timeout <ms>`: SQLite busy timeout in milliseconds (default: `60000`).
+- `-h, --help`: Display the help message and exit.
 
 ### Commands
 
 - `listremo root add <name> <path>`: Register a new storage root.
 - `listremo root remove <name>`: Remove a root and its entries.
 - `listremo root set-path <name> <path>`: Update the mount path of a root.
-- `listremo root list`: List all registered storage roots and summary stats.
+- `listremo root list [pattern]`: List registered storage roots matching an
+  optional SQLite `LIKE` pattern, along with summary stats.
 - `listremo ignore <root-name-pattern> [ignore-list-file]`: Display current
   ignore glob patterns for matching roots, or add unique glob patterns from a
   newline-separated file to all matching roots and display the added patterns.
 - `listremo ignore-delete <root-name-pattern>`: Clear ignore glob lists for all
   matching roots and display the removed patterns.
-- `listremo sync <name> [--dry-run] [--force-hash]`: Synchronize a specific
-  storage root.
-- `listremo sync --all [--dry-run] [--force-hash]`: Synchronize all storage
+- `listremo sync <name|pattern> [opts]`: Synchronize a single storage root
+  (errors if a pattern matches multiple roots; use `--all` for multiple).
+- `listremo sync --all [pattern] [opts]`: Synchronize all matching storage
   roots.
+  - `--dry-run`: Preview paths to sync without modifying the database.
+  - `--no-backup`: Skip saving a database backup before syncing.
+  - `--force`: Sync when the root directory is empty but the catalog is not.
+  - `--force-hash`: Recompute SHA-256 hashes for all files.
+  - `--no-progress`: Disable in-place progress display.
+  - `--break-lock`: Break an active sync lock if present.
+  - `-j, --jobs <N>`: Parallel sync jobs for `--all` (default: `1`).
+  - `--progress-interval <ms>`: Progress refresh interval (default: `1000`).
 - `listremo list [<target>...] [--hash <pattern>] [--glob]`
-  `[--type file|dir|all] [--sort path|size|mtime]`:
+  `[--type all|file|dir] [--sort path|size|mtime]`:
   List cataloged entries (alias: `files`). Target format is `<root>`,
   `<root>:/<subpath>`, or `:/<subpath>` (multiple targets are listed in order).
+  Wildcards use `%` (`LIKE`) or `*`, `?`, `[...]` with `--glob`. Target is
+  optional when `--hash` is specified. Defaults: `--type all`, `--sort path`.
 - `listremo duplicates [<target>...] [opts]` (options: `--glob`,
-  `--type file|dir|all`, `--skip-empty`):
+  `--type all|file|dir`, `--skip-empty`; default `--type file`):
   Find duplicate files or directories across all roots or across the specified
   `<target>` patterns (`LIKE` or `GLOB`).
 - `listremo unique [<target>...] [opts]` (options: `--glob`,
-  `--type file|dir|all`, `--skip-empty`):
+  `--type all|file|dir`, `--skip-empty`; default `--type file`):
   Find unique files or directories across all roots or across the specified
   `<target>` patterns (`LIKE` or `GLOB`).
 - `listremo import <db_file> [<root_pattern>...] [--no-backup] [--no-update]`:
@@ -125,12 +169,94 @@ The application answers key questions about cataloged storage:
 - `listremo migrate [--no-backup]`:
   Migrate database schema to the current application version (prompts to save a
   backup file unless `--no-backup` is specified).
+- `listremo help`: Display the help message and exit.
+
+## Thumbnailer CLI (`listremo-thumb`)
+
+`listremo-thumb` is a standalone companion binary for generating, inspecting,
+exporting, and cleaning up thumbnails for media cataloged by `listremo`. It
+opens the main catalog database read-only and stores thumbnails in a separate
+`thumbs.db` keyed by `(sha256, max_size, format)`.
+
+### Runtime Requirements and Formats
+
+- Requires `ffmpeg` in `PATH` to decode and encode thumbnails.
+- Uses `ffprobe` to probe video duration for representative frame selection
+  (falls back to frame 0 with a warning if `ffprobe` is missing).
+- Supported image inputs: `.jpg`, `.jpeg`, `.jpe`, `.png`, `.webp`, `.jxl`.
+- Supported video inputs (including animated GIF): `.mp4`, `.m4v`, `.mov`,
+  `.webm`, `.mkv`, `.avi`, `.mpg`, `.mpeg`, `.wmv`, `.flv`, `.ts`, `.m2ts`,
+  `.mts`, `.3gp`, `.ogv`, `.vob`, `.gif`.
+- Output formats: `webp` (default), `jpeg`, `png`, `jxl`.
+- External files (in `dir` or `mixed` storage) are stored under
+  `<data-dir>/<size>/<format>/ab/cd/<sha256>.<ext>`.
+
+### Global Options
+
+- `--db <path>`: Path to `listremo` catalog DB, opened read-only (default:
+  `LISTREMO_DB` or `$XDG_DATA_HOME/listremo/listremo.db`).
+- `--thumbs-db <path>`: Path to thumbnails SQLite DB (default:
+  `LISTREMO_THUMBS_DB` or `thumbs.db` in the data directory).
+- `--data-dir <path>`: Directory for external thumbnails (default:
+  `LISTREMO_THUMBS_DIR` or sibling `thumbs_data/`).
+- `--busy-timeout <ms>`: SQLite busy timeout in milliseconds (default: `60000`).
+- `-h, --help`: Display the help message and exit.
+
+### Commands
+
+- `listremo-thumb generate [<target>...] [opts]`: Generate missing thumbnails
+  incrementally for mounted files matching `<target>` (same target syntax as
+  `listremo list`) or `--all`.
+  - `--all`: Process all cataloged roots.
+  - `--glob`: Interpret target patterns as SQLite `GLOB` patterns.
+  - `--sizes <list>`: Comma-separated pixel sizes (1-16384) or presets
+    (`tiny`=64, `normal`=128, `large`=256, `xlarge`=512, `xxlarge`=1024;
+    default: `256`).
+  - `--format <fmt>`: Output format: `webp` (default), `jpeg`, `png`, `jxl`.
+  - `--quality <1-100>`: Encoding quality (default: `80`).
+  - `--storage <mode>`: `db`, `dir`, or `mixed` (default: `mixed`).
+  - `--inline-threshold <bytes>`: Maximum bytes stored inline in `mixed` mode
+    (default: `102400`).
+  - `--backend <name>`: Encoder backend: `auto` (default), `ffmpeg`.
+  - `--media <type>`: Media filter: `all` (default), `image`, `video`.
+  - `-j, --jobs <N>`: Parallel worker threads (default: `1`, `0` = all CPUs).
+  - `--force`: Regenerate thumbnails that already exist.
+  - `--dry-run`: Print planned files and counts without writing.
+  - `--no-progress`: Disable progress output.
+- `listremo-thumb delete [opts]`: Delete thumbnails by size, format, or storage
+  location without requiring `listremo.db`. Removes external files and emptied
+  parent shard directories for `dir` entries.
+  - `--size, --sizes <list>`: Comma-separated sizes or presets (repeatable).
+  - `--format, --formats <list>`: Comma-separated formats (repeatable).
+  - `--storage <kind>`: `all` (default), `db`, or `dir`.
+  - `--all`: Required if neither `--sizes` nor `--formats` is set.
+  - `--dry-run`: Report matching thumbnails without deleting.
+  - `--vacuum`: Run `VACUUM` on `thumbs.db` after deletion.
+  - `--no-backup`: Skip backup prompt before deleting.
+- `listremo-thumb prune [opts]`: Remove thumbnails whose SHA-256 is no longer
+  referenced anywhere in `listremo.db` (preserving thumbnails for offline
+  roots), plus orphan files and empty directories in `--data-dir`.
+  - `--dry-run`: Report removals without deleting.
+  - `--orphans-only`: Only delete orphan files in `--data-dir`.
+  - `--vacuum`: Run `VACUUM` on `thumbs.db` after pruning.
+  - `--no-backup`: Skip backup prompt before pruning.
+- `listremo-thumb status [--paths]`: Show thumbnail database statistics and
+  media coverage. Pass `--paths` to also list cataloged file paths
+  (`root:/rel/path`) that have at least one thumbnail (requires `listremo.db`).
+- `listremo-thumb export <sha256> [opts]`: Export a single thumbnail or print
+  its external file path.
+  - `--size <N>`: Thumbnail size or preset (default: `256`).
+  - `--format <fmt>`: Format: `webp` (default), `jpeg`, `png`, `jxl`.
+  - `-o, --output <path>`: Write thumbnail bytes to a file.
+  - `--print-path`: Print external file path (`dir` storage only).
+- `listremo-thumb migrate [--no-backup]`: Upgrade `thumbs.db` schema to latest.
+- `listremo-thumb help`: Display the help message and exit.
 
 ## Example Use Case
 
 Here is a step-by-step walkthrough showing how to register a storage root,
-synchronize its contents, inspect cataloged subtrees, and find duplicate files
-and directory trees.
+synchronize its contents, inspect cataloged subtrees, find duplicate files and
+directory trees, and generate an HTML report with thumbnail previews.
 
 ### 1. Adding a Directory to Roots
 
@@ -228,6 +354,60 @@ Because `listremo` computes deterministic Merkle hashes for directories,
 `--type dir` identifies identical folder hierarchies whose contents and names
 match, making it easy to spot redundant backup folders and subtrees.
 
+### 5. Generating Thumbnails and an HTML Report
+
+While the storage drive is mounted, generate thumbnails into `thumbs.db` (stored
+in `~/.local/share/listremo/thumbs.db` by default):
+
+```bash
+# Preview which files need thumbnails
+listremo-thumb generate backup1:/photos --sizes 256 --dry-run
+
+# Generate 256px WebP thumbnails using all CPU cores
+listremo-thumb generate backup1:/photos --sizes 256 -j 0
+
+# Or generate two sizes across all mounted roots (images and videos)
+listremo-thumb generate --all --sizes normal,large -j 0
+
+# Check thumbnail storage statistics and coverage
+listremo-thumb status
+```
+
+Once thumbnails are generated, you can build HTML reports even when the original
+drive is offline. Pass `--html`, `-o`/`--output`, and `--thumbs-db` (works with
+`list`, `duplicates`, and `unique`):
+
+```bash
+# Generate a browsable HTML report for backup1:/photos
+listremo --html -o photos.html \
+  --thumbs-db ~/.local/share/listremo/thumbs.db \
+  list backup1:/photos
+
+# Generate a duplicate-files HTML report pinning size and format
+listremo --html -o dupes.html \
+  --thumbs-db ~/.local/share/listremo/thumbs.db \
+  --thumb-size large --thumb-format webp \
+  duplicates --skip-empty
+```
+
+For `photos.html`, `listremo` writes the HTML file alongside a `photos_img/`
+directory containing deduplicated `<sha256>.<ext>` images (from inline BLOBs or
+`thumbs_data/`). Keep `photos.html` and `photos_img/` together when moving the
+report or opening it in a browser.
+
+If you later remove old roots or no longer need a thumbnail variant, clean up
+with `prune` or `delete`:
+
+```bash
+# Preview and remove thumbnails no longer referenced in listremo.db
+listremo-thumb prune --dry-run
+listremo-thumb prune --vacuum
+
+# Delete only 128px thumbnails while keeping other sizes
+listremo-thumb delete --sizes normal --dry-run
+listremo-thumb delete --sizes normal
+```
+
 ## Building from Source
 
 ### Prerequisites
@@ -238,6 +418,8 @@ Building `listremo` requires:
 - D package manager: DUB (bundled with official LDC releases).
 - C linker: `gcc` or `clang` (invoked by `ldc2` as the system linker driver).
 - SQLite 3 development library and headers: `libsqlite3-dev`.
+- Optional (runtime for `listremo-thumb`): `ffmpeg` (includes `ffprobe` on
+  Debian/Ubuntu).
 
 Note: `curl`, `tar`, and `xz-utils` are helper tools for downloading and
 unpacking the pre-built LDC release archive. `make` is not used by `dub`,
@@ -278,15 +460,19 @@ The current version of LDC used by this project is `1.42.0`.
    dub --version
    ```
 
-3. Compile `listremo`:
+3. Compile `listremo` and `listremo-thumb`:
 
    From the project root directory, run:
 
    ```bash
+   # Build listremo
    dub build -b release --compiler=ldc2
+
+   # Build listremo-thumb
+   dub build -c thumb -b release --compiler=ldc2
    ```
 
-   This produces the executable `./listremo`.
+   This produces the executables `./listremo` and `./listremo-thumb`.
 
 4. Run tests (optional):
 
