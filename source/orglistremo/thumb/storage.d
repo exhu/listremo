@@ -4,10 +4,18 @@ import core.thread : Thread;
 import orglistremo.thumb.model :
   formatExtension, StorageKind, StorageMode, ThumbFormat;
 import std.file :
-  dirEntries, exists, mkdirRecurse, remove, rename, rmdir, SpanMode, write;
+  dirEntries, exists, getSize, mkdirRecurse, remove, rename, rmdir, SpanMode,
+  write;
 import std.format : format;
 import std.path : buildNormalizedPath, buildPath, dirName;
 import std.process : thisProcessID;
+
+struct ExternalRemoveSummary {
+  size_t removedFiles;
+  size_t missingFiles;
+  size_t removedDirs;
+  ulong freedBytes;
+}
 
 StorageKind resolveStorageKind(
   StorageMode mode,
@@ -68,6 +76,34 @@ bool removeExternalFile(string fullPath) {
   }
   remove(fullPath);
   return true;
+}
+
+ulong safeFileSize(string path) {
+  try {
+    return getSize(path);
+  } catch (Exception) {
+    return 0;
+  }
+}
+
+ExternalRemoveSummary removeExternalRelPaths(
+  string dataDir,
+  in string[] relPaths
+) {
+  ExternalRemoveSummary summary;
+  foreach (string relPath; relPaths) {
+    const string full = resolveExternalPath(dataDir, relPath);
+    if (!exists(full)) {
+      summary.missingFiles++;
+      continue;
+    }
+    summary.freedBytes += safeFileSize(full);
+    if (removeExternalFile(full)) {
+      summary.removedFiles++;
+      summary.removedDirs += pruneEmptyParentDirs(dirName(full), dataDir);
+    }
+  }
+  return summary;
 }
 
 size_t pruneEmptyParentDirs(string startDir, string stopAtDir) {
@@ -141,5 +177,16 @@ unittest {
   assert(!removeExternalFile(full));
   const size_t pruned = pruneEmptyParentDirs(dirName(full), dataDir);
   assert(pruned == 4);
+  assert(exists(dataDir));
+
+  writeFileAtomic(full, payload);
+  const ExternalRemoveSummary rmSum = removeExternalRelPaths(
+    dataDir, [rel, relJpg]
+  );
+  assert(rmSum.removedFiles == 1);
+  assert(rmSum.missingFiles == 1);
+  assert(rmSum.removedDirs == 4);
+  assert(rmSum.freedBytes == payload.length);
+  assert(!exists(full));
   assert(exists(dataDir));
 }

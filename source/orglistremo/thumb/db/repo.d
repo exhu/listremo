@@ -3,7 +3,8 @@ module orglistremo.thumb.db.repo;
 import d2sqlite3 : Database, PeekMode, ResultRange, Row, Statement;
 import orglistremo.db.transaction : withTransaction;
 import orglistremo.thumb.model :
-  defaultThumbSize, parseStorageKind, parseThumbFormat, StorageKind,
+  defaultThumbSize, parseStorageKind, parseThumbFormat, StorageFilter,
+  StorageKind, ThumbDeleteFilter, ThumbDeletePlan, ThumbDeleteResult,
   ThumbExisting, ThumbFormat, ThumbKey, ThumbRecord, ThumbStats, ThumbStatsRow;
 import std.array : Appender;
 
@@ -215,6 +216,58 @@ struct ThumbRepository {
     });
   }
 
+  ThumbDeletePlan planDelete(in ThumbDeleteFilter filter) {
+    ThumbDeletePlan plan;
+    const string whereSql = buildDeleteWhereClause(filter, false);
+    const string sql =
+      "SELECT storage_kind, COUNT(*), COALESCE(SUM(byte_size), 0) " ~
+      "FROM thumbnails WHERE " ~ whereSql ~ " GROUP BY storage_kind;";
+    Statement stmt = db.prepare(sql);
+    bindDeleteFilter(stmt, filter);
+    foreach (Row row; stmt.execute()) {
+      StorageKind kind;
+      if (!parseStorageKind(row.peek!(string, PeekMode.slice)(0), kind)) {
+        continue;
+      }
+      const ulong count = cast(ulong) row.peek!long(1);
+      const ulong bytes = cast(ulong) row.peek!long(2);
+      if (kind == StorageKind.db) {
+        plan.dbCount = count;
+        plan.dbBytes = bytes;
+      } else {
+        plan.dirCount = count;
+        plan.dirBytes = bytes;
+      }
+    }
+    return plan;
+  }
+
+  ThumbDeleteResult deleteByFilter(in ThumbDeleteFilter filter) {
+    ThumbDeleteResult result;
+    withTransaction(db, {
+      if (filter.storage != StorageFilter.db) {
+        const string pathWhere = buildDeleteWhereClause(filter, true);
+        const string pathSql =
+          "SELECT rel_path FROM thumbnails WHERE " ~ pathWhere ~ ";";
+        Statement pathStmt = db.prepare(pathSql);
+        bindDeleteFilter(pathStmt, filter);
+        Appender!(string[]) paths;
+        foreach (Row row; pathStmt.execute()) {
+          paths.put(row.peek!string(0));
+        }
+        result.externalRelPaths = paths.data;
+      }
+      const string delWhere = buildDeleteWhereClause(filter, false);
+      const string delSql =
+        "DELETE FROM thumbnails WHERE " ~ delWhere ~ ";";
+      Statement delStmt = db.prepare(delSql);
+      bindDeleteFilter(delStmt, filter);
+      delStmt.execute();
+      result.removedRows = cast(ulong) db.changes;
+    });
+    return result;
+  }
+
   bool[string] listAllExternalPaths() {
     bool[string] paths;
     Statement stmt = db.prepare(`
@@ -300,6 +353,52 @@ private:
 }
 
 private:
+
+string buildDeleteWhereClause(
+  in ThumbDeleteFilter filter,
+  bool externalOnly
+) @safe pure {
+  string sql = "1 = 1";
+  if (filter.sizes.length > 0) {
+    const string ph = repeatPlaceholders(filter.sizes.length);
+    sql ~= " AND max_size IN (" ~ ph ~ ")";
+  }
+  if (filter.formats.length > 0) {
+    const string ph = repeatPlaceholders(filter.formats.length);
+    sql ~= " AND format IN (" ~ ph ~ ")";
+  }
+  if (filter.storage != StorageFilter.all) {
+    sql ~= " AND storage_kind = ?";
+  }
+  if (externalOnly) {
+    sql ~= " AND storage_kind = 'dir'";
+  }
+  return sql;
+}
+
+string repeatPlaceholders(size_t count) @safe pure {
+  Appender!string buf;
+  foreach (size_t i; 0 .. count) {
+    if (i > 0) {
+      buf.put(',');
+    }
+    buf.put('?');
+  }
+  return buf.data;
+}
+
+void bindDeleteFilter(ref Statement stmt, in ThumbDeleteFilter filter) {
+  int idx = 1;
+  foreach (uint sz; filter.sizes) {
+    stmt.bind(idx++, cast(long) sz);
+  }
+  foreach (ThumbFormat fmt; filter.formats) {
+    stmt.bind(idx++, cast(string) fmt);
+  }
+  if (filter.storage != StorageFilter.all) {
+    stmt.bind(idx++, cast(string) filter.storage);
+  }
+}
 
 uint sizeDistance(uint a, uint b) @safe pure nothrow @nogc {
   return a > b ? a - b : b - a;
@@ -420,4 +519,36 @@ unittest {
   const bool[string] h128 = repo.loadMatchingHashes(sizeFilter);
   assert(("bbbb0000" in h128) is null);
   assert(("cccc0000" in h128) !is null);
+
+  // Test planDelete and deleteByFilter
+  // Remaining rows: r2 (512, jxl, dir), r3 (128, jpeg, db), r4 (256, png, db)
+  const ThumbDeletePlan pAll = repo.planDelete(ThumbDeleteFilter());
+  assert(pAll.totalCount() == 3);
+  assert(pAll.dbCount == 2 && pAll.dbBytes == 6);
+  assert(pAll.dirCount == 1 && pAll.dirBytes == 200_000);
+
+  const ThumbDeleteFilter fDirOnly = ThumbDeleteFilter(
+    null, [ThumbFormat.jxl, ThumbFormat.png], StorageFilter.dir
+  );
+  const ThumbDeletePlan pDir = repo.planDelete(fDirOnly);
+  assert(pDir.dbCount == 0 && pDir.dirCount == 1);
+  const ThumbDeleteResult dDir = repo.deleteByFilter(fDirOnly);
+  assert(dDir.removedRows == 1);
+  assert(dDir.externalRelPaths == ["512/jxl/bb/bb/bbbb0000.jxl"]);
+
+  const ThumbDeleteFilter fSize = ThumbDeleteFilter([128, 999], null);
+  const ThumbDeleteResult dSize = repo.deleteByFilter(fSize);
+  assert(dSize.removedRows == 1);
+  assert(dSize.externalRelPaths.length == 0);
+
+  const ThumbDeletePlan pNone = repo.planDelete(
+    ThumbDeleteFilter([64], [ThumbFormat.webp])
+  );
+  assert(pNone.totalCount() == 0);
+
+  const ThumbDeleteResult dRest = repo.deleteByFilter(
+    ThumbDeleteFilter(null, null, StorageFilter.db)
+  );
+  assert(dRest.removedRows == 1);
+  assert(repo.collectStats().totalCount == 0);
 }

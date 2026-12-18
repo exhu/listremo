@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.22.0
+
+- Added `listremo-thumb delete` subcommand to remove thumbnails by size
+  (`--size`/`--sizes`), format (`--format`/`--formats`), and storage location
+  (`--storage all|db|dir`, default `all`) without requiring the main catalog DB.
+- Requires `--all` whenever neither `--sizes` nor `--formats` is provided
+  (including when filtering by `--storage db` or `--storage dir`), and merges
+  repeated size/format flags.
+- Supports `--dry-run`, `--vacuum`, and `--no-backup`, warns before the backup
+  prompt when external files in `--data-dir` will be deleted from disk without
+  backup, and removes external files plus emptied parent shard directories when
+  deleting `dir` entries.
+
 ## 0.21.0
 
 - Added video (and animated `.gif`) thumbnail generation to `listremo-thumb`

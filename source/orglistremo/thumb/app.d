@@ -5,6 +5,7 @@ import orglistremo.config :
   resolveDbPath, resolveThumbsDataDir, resolveThumbsDbPath;
 import orglistremo.db.connection : DbOpenResult;
 import orglistremo.thumb.cli.context : ThumbContext;
+import orglistremo.thumb.cli.delete_cmd : handleThumbDeleteCommand;
 import orglistremo.thumb.cli.export_cmd : handleThumbExportCommand;
 import orglistremo.thumb.cli.generate_cmd : handleThumbGenerateCommand;
 import orglistremo.thumb.cli.migrate_cmd : handleThumbMigrateCommand;
@@ -132,6 +133,8 @@ int dispatchThumbCommand(ref ThumbContext ctx, string[] subArgs) {
   switch (subcmd) {
     case "generate":
       return handleThumbGenerateCommand(ctx, subArgs);
+    case "delete":
+      return handleThumbDeleteCommand(ctx, subArgs);
     case "prune":
       return handleThumbPruneCommand(ctx, subArgs);
     case "status":
@@ -184,6 +187,17 @@ unittest {
       "listremo-thumb", "--db", sMissing, "--thumbs-db", sThumbs,
       "status", "--bogus"
     ]) == 1);
+    assert(runThumbApp([
+      "listremo-thumb", "--db", sMissing, "--thumbs-db", sThumbs, "delete"
+    ]) == 1);
+    assert(runThumbApp([
+      "listremo-thumb", "--db", sMissing, "--thumbs-db", sThumbs,
+      "delete", "--storage", "dir"
+    ]) == 1);
+    assert(runThumbApp([
+      "listremo-thumb", "--db", sMissing, "--thumbs-db", sThumbs,
+      "delete", "--formats", "webp", "--dry-run"
+    ]) == 0);
   }
 
   if (!isExecutableAvailable("ffmpeg")) {

@@ -39,6 +39,23 @@ void printThumbUsage() {
   writeln("    --no-progress        Disable progress output");
   writeln();
   writeln(
+    "  delete                 Delete thumbnails by size, format, or storage"
+  );
+  writeln("    --size, --sizes <l>  Comma-separated sizes or presets");
+  writeln(
+    "    --format, --formats  Comma-separated formats (webp, jpeg, png, jxl)"
+  );
+  writeln("    --storage <kind>     all (default), db, dir");
+  writeln(
+    "    --all                Required if neither --sizes nor --formats is set"
+  );
+  writeln(
+    "    --dry-run            Report matching thumbnails without deleting"
+  );
+  writeln("    --vacuum             Run VACUUM on thumbs.db after deletion");
+  writeln("    --no-backup          Skip backup prompt before deleting");
+  writeln();
+  writeln(
     "  prune                  Remove unreferenced thumbs and orphans"
   );
   writeln("    --dry-run            Report removals without deleting");

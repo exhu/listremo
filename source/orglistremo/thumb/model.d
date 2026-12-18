@@ -29,6 +29,12 @@ enum StorageKind : string {
   dir = "dir"
 }
 
+enum StorageFilter : string {
+  all = "all",
+  db = "db",
+  dir = "dir"
+}
+
 enum EncoderBackend : string {
   autoBackend = "auto",
   ffmpeg = "ffmpeg"
@@ -111,6 +117,28 @@ struct PruneSummary {
   size_t removedOrphans;
   size_t removedDirs;
   ulong freedBytes;
+}
+
+struct ThumbDeleteFilter {
+  uint[] sizes;
+  ThumbFormat[] formats;
+  StorageFilter storage = StorageFilter.all;
+}
+
+struct ThumbDeletePlan {
+  ulong totalCount() const @safe pure nothrow @nogc {
+    return dbCount + dirCount;
+  }
+
+  ulong dbCount;
+  ulong dbBytes;
+  ulong dirCount;
+  ulong dirBytes;
+}
+
+struct ThumbDeleteResult {
+  ulong removedRows;
+  string[] externalRelPaths;
 }
 
 string formatExtension(ThumbFormat fmt) @safe pure nothrow @nogc {
@@ -262,6 +290,32 @@ bool parseSizesList(string raw, out uint[] sizes) @safe pure {
   return true;
 }
 
+bool parseFormatsList(string raw, out ThumbFormat[] formats) @safe pure {
+  bool[ThumbFormat] seen;
+  Appender!(ThumbFormat[]) buf;
+  foreach (string part; raw.splitter(',')) {
+    const string trimmed = part.strip();
+    if (trimmed.length == 0) {
+      return false;
+    }
+    ThumbFormat val;
+    if (!parseThumbFormat(trimmed, val)) {
+      return false;
+    }
+    if ((val in seen) is null) {
+      seen[val] = true;
+      buf.put(val);
+    }
+  }
+  ThumbFormat[] result = buf.data;
+  if (result.length == 0) {
+    return false;
+  }
+  result.sort!((a, b) => cast(string) a < cast(string) b);
+  formats = result;
+  return true;
+}
+
 private:
 
 string fileExtensionLower(string fileName) @safe pure {
@@ -320,6 +374,15 @@ unittest {
   assert(!parseSizesList("0", sizes));
   assert(!parseSizesList("256,", sizes));
   assert(!parseSizesList("huge", sizes));
+
+  ThumbFormat[] fmts;
+  assert(parseFormatsList("webp,JPG,jxl,jpeg-xl,webp", fmts));
+  assert(fmts == [ThumbFormat.jpeg, ThumbFormat.jxl, ThumbFormat.webp]);
+  assert(parseFormatsList("png", fmts) && fmts == [ThumbFormat.png]);
+  assert(!parseFormatsList("", fmts));
+  assert(!parseFormatsList("webp,", fmts));
+  assert(!parseFormatsList(",png", fmts));
+  assert(!parseFormatsList("webp,gif", fmts));
 
   EncoderBackend backend;
   assert(parseEncoderBackend("auto", backend));

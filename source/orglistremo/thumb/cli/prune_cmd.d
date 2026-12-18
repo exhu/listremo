@@ -11,11 +11,12 @@ import orglistremo.thumb.db.repo : ThumbRepository;
 import orglistremo.thumb.model :
   PruneSummary, StorageKind, ThumbExisting, ThumbKey;
 import orglistremo.thumb.storage :
-  pruneEmptyParentDirs, removeExternalFile, resolveExternalPath;
+  ExternalRemoveSummary, pruneEmptyParentDirs, removeExternalFile,
+  removeExternalRelPaths, safeFileSize;
 import std.algorithm.searching : canFind;
 import std.array : Appender, replace;
 import std.file :
-  DirEntry, dirEntries, exists, getSize, isDir, SpanMode;
+  DirEntry, dirEntries, exists, isDir, SpanMode;
 import std.path : baseName, dirName, relativePath;
 import std.stdio : stderr, writefln, writeln;
 
@@ -177,21 +178,19 @@ PruneSummary executePrune(
   repo.deleteByKeys(keys.data);
   summary.removedRows = rowsToDelete.length;
 
+  Appender!(string[]) dirRelPaths;
   foreach (ref const ThumbExisting ex; rowsToDelete) {
-    if (ex.storageKind != StorageKind.dir) {
-      continue;
-    }
-    const string full = resolveExternalPath(ctx.dataDir, ex.relPath);
-    if (!exists(full)) {
-      summary.missingFiles++;
-      continue;
-    }
-    summary.freedBytes += safeFileSize(full);
-    if (removeExternalFile(full)) {
-      summary.removedFiles++;
-      summary.removedDirs += pruneEmptyParentDirs(dirName(full), ctx.dataDir);
+    if (ex.storageKind == StorageKind.dir) {
+      dirRelPaths.put(ex.relPath);
     }
   }
+  const ExternalRemoveSummary rmSum = removeExternalRelPaths(
+    ctx.dataDir, dirRelPaths.data
+  );
+  summary.removedFiles = rmSum.removedFiles;
+  summary.missingFiles = rmSum.missingFiles;
+  summary.removedDirs = rmSum.removedDirs;
+  summary.freedBytes = rmSum.freedBytes;
 
   foreach (string orphan; orphanFiles) {
     summary.freedBytes += safeFileSize(orphan);
@@ -205,12 +204,4 @@ PruneSummary executePrune(
     repo.vacuum();
   }
   return summary;
-}
-
-ulong safeFileSize(string path) {
-  try {
-    return getSize(path);
-  } catch (Exception) {
-    return 0;
-  }
 }
