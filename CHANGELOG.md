@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.1
+
+- Updated `listremo-thumb generate --dry-run` to print a sorted
+  `Images to generate (N):` list of full file paths for thumbnails to be
+  generated.
+- Updated `listremo-thumb generate` actual runs to print a deduplicated, sorted
+  `Failed images (N):` summary to `stderr` after `Done:` listing files that
+  failed thumbnail generation due to an error.
+
 ## 0.19.0
 
 - Added standalone companion CLI `listremo-thumb` (`dub build -c thumb`) to

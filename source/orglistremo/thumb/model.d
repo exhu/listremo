@@ -95,6 +95,7 @@ struct GenerateSummary {
   size_t skippedOffline;
   size_t skippedStale;
   size_t failed;
+  string[] failedFiles;
 }
 
 struct PruneSummary {

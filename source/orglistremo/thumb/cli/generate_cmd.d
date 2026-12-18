@@ -28,7 +28,7 @@ import std.format : format;
 import std.parallelism : TaskPool, totalCPUs;
 import std.path : buildPath, dirName;
 import std.process : thisProcessID;
-import std.stdio : stderr, writefln, writeln;
+import std.stdio : File, stderr, stdout, writefln, writeln;
 
 struct GenerateArgs {
   bool allFlag;
@@ -97,6 +97,9 @@ int handleThumbGenerateCommand(ref ThumbContext ctx, string[] args) {
     foreach (ref const GenerateTask t; tasks) {
       plannedThumbs += t.sizes.length;
     }
+    printFileList(
+      stdout, "Images to generate", collectPlannedPaths(tasks)
+    );
     writefln(
       "Dry run: %d candidate image(s), %d thumbnail(s) to generate, " ~
       "%d already present.",
@@ -124,6 +127,9 @@ int handleThumbGenerateCommand(ref ThumbContext ctx, string[] args) {
     summary.skippedOffline,
     summary.skippedStale,
     summary.failed
+  );
+  printFileList(
+    stderr, "Failed images", sortUniquePaths(summary.failedFiles)
   );
   return (summary.failed > 0 || loaded.hadMissingTarget) ? 1 : 0;
 }
@@ -278,6 +284,41 @@ GenerateTask[] planTasks(
     }
   }
   return tasks.data;
+}
+
+string[] sortUniquePaths(in string[] paths) {
+  import std.algorithm.iteration : uniq;
+  import std.algorithm.sorting : sort;
+  import std.array : array;
+
+  if (paths.length == 0) {
+    return null;
+  }
+  string[] copy = paths.dup;
+  copy.sort();
+  return copy.uniq().array;
+}
+
+string[] collectPlannedPaths(in GenerateTask[] tasks) {
+  Appender!(string[]) paths;
+  paths.reserve(tasks.length);
+  foreach (ref const GenerateTask task; tasks) {
+    if (task.candidate.sources.length > 0) {
+      paths.put(task.candidate.sources[0].fullPath);
+    }
+  }
+  return sortUniquePaths(paths.data);
+}
+
+void printFileList(File output, string heading, in string[] paths) {
+  if (paths.length == 0) {
+    return;
+  }
+  output.writefln("%s (%d):", heading, paths.length);
+  foreach (string path; paths) {
+    output.writefln("  %s", path);
+  }
+  output.flush();
 }
 
 SourceLookupStatus findValidSource(
@@ -475,6 +516,7 @@ void processSingleTask(
         mtx.unlock();
       }
       summary.failed++;
+      summary.failedFiles ~= srcPath;
       stderr.writefln(
         "Error: Failed to thumbnail '%s' (%dpx): %s", srcPath, sz, e.msg
       );
@@ -490,4 +532,66 @@ void processSingleTask(
       processedCount == totalTasks)) {
     writeln(format("Progress: %d/%d image(s)", processedCount, totalTasks));
   }
+}
+
+unittest {
+  import orglistremo.internal.testutil : TempDir;
+  import std.file : readText;
+
+  assert(sortUniquePaths(null).length == 0);
+  assert(
+    sortUniquePaths(["b.jpg", "a.png", "b.jpg", "c.webp"]) ==
+    ["a.png", "b.jpg", "c.webp"]
+  );
+
+  const ThumbCandidate c1 = ThumbCandidate("aaaa", [
+    ThumbSourceFile("photos/z.jpg", 10, 1),
+    ThumbSourceFile("offline/z_copy.jpg", 10, 1)
+  ]);
+  const ThumbCandidate c2 = ThumbCandidate("bbbb", [
+    ThumbSourceFile("photos/a.png", 20, 2)
+  ]);
+  const ThumbCandidate c3 = ThumbCandidate("cccc", [
+    ThumbSourceFile("photos/m.webp", 30, 3)
+  ]);
+
+  ThumbExisting[ThumbKey] existing;
+  const ThumbKey k3 = ThumbKey("cccc", 256, ThumbFormat.webp);
+  existing[k3] = ThumbExisting(k3, StorageKind.db, "");
+
+  GenerateArgs args;
+  GenerateSummary summary;
+  const GenerateTask[] tasks = planTasks(
+    [c1, c2, c3], existing, args, "", summary
+  );
+  assert(summary.skippedExisting == 1);
+  const string[] planned = collectPlannedPaths(tasks);
+  assert(planned == ["photos/a.png", "photos/z.jpg"]);
+  assert(collectPlannedPaths(null).length == 0);
+
+  args.force = true;
+  GenerateSummary forceSummary;
+  const GenerateTask[] forced = planTasks(
+    [c1, c2, c3], existing, args, "", forceSummary
+  );
+  assert(
+    collectPlannedPaths(forced) ==
+    ["photos/a.png", "photos/m.webp", "photos/z.jpg"]
+  );
+
+  TempDir tmp = TempDir("thumb_gen_print");
+  const string outPath = tmp.subPath("out.txt");
+  {
+    File f = File(outPath, "w");
+    printFileList(f, "Images to generate", null);
+    printFileList(f, "Images to generate", planned);
+    printFileList(f, "Failed images", sortUniquePaths(["bad.jpg", "bad.jpg"]));
+  }
+  const string expected =
+    "Images to generate (2):\n" ~
+    "  photos/a.png\n" ~
+    "  photos/z.jpg\n" ~
+    "Failed images (1):\n" ~
+    "  bad.jpg\n";
+  assert(readText(outPath) == expected);
 }
