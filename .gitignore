@@ -30,3 +30,7 @@ docs/
 
 # emacs backup
 *~
+
+# report
+/report.html
+/report_img
