@@ -14,6 +14,7 @@
   - `app.d`: Main entry point, CLI routing, and DB connection lifecycle.
   - `model.d`: Core domain types (`Root`, `Entry`, `EntryType`, summaries).
   - `config.d`: Resolution of database path and default directory creation.
+  - `profile.d`: JSON option profiles (`--profile`) shared by both CLIs.
   - `pattern.d`: Wildcard matching (SQL `LIKE`, glob syntax).
 - `source/orglistremo/cli/`: CLI subcommand parsing, options, and dispatch.
   - `context.d`: Database execution context (`DbContext`, `requireWritable`).

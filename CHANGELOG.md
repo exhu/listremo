@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.23.0
+
+- Added `-p`/`--profile <name|path>` to `listremo` and `listremo-thumb` to load
+  repeated options (such as `--db` and `--thumbs-db`) from a JSON file. Options
+  given on the command line override the profile.
+- Added the sample profile `assets/orglistremo/default.json` listing all
+  supported keys.
+
 ## 0.22.0
 
 - Added `listremo-thumb delete` subcommand to remove thumbnails by size

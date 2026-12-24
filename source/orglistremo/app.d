@@ -18,6 +18,7 @@ import orglistremo.db.connection : DbOpenResult, openDatabaseChecked;
 import orglistremo.db.schema_version : schemaVersion;
 import orglistremo.output.console : shouldColorize;
 import orglistremo.output.options : ColorMode, OutputFormat, OutputOptions;
+import orglistremo.profile : extractProfile, Profile, profileDataDir;
 import orglistremo.thumb.db.connection : openThumbsDatabaseReadOnly;
 import orglistremo.thumb.model : parseSizeToken, parseThumbFormat;
 import std.getopt : config, getopt;
@@ -138,6 +139,7 @@ struct CliGlobalOptions {
   bool fullHash;
   bool showHelp;
   uint busyTimeoutMs = 60_000;
+  Profile profile;
 }
 
 bool openAppDatabase(in CliGlobalOptions globals, out DbContext ctx) {
@@ -178,11 +180,17 @@ void printSchemaMismatchWarning(int dbSchemaVer) {
 }
 
 bool parseGlobalOptions(ref string[] args, out CliGlobalOptions globals) {
+  if (!extractProfile(args, globals.profile)) {
+    return false;
+  }
+  applyProfileDefaults(globals);
+
   try {
     getopt(
       args,
       config.passThrough,
       config.caseSensitive,
+      // --profile is handled by extractProfile
       "db", "Path to SQLite database", &globals.cliDb,
       "format", "Output format (console, csv, html)", &globals.formatStr,
       "csv", "Shortcut for --format csv", &globals.csvFlag,
@@ -207,6 +215,50 @@ bool parseGlobalOptions(ref string[] args, out CliGlobalOptions globals) {
     stderr.writefln("Error parsing global options: %s", e.msg);
     return false;
   }
+}
+
+/// Must run before command line options are parsed, so that they override the
+/// profile. Thumbnail settings are applied later by withProfileThumbs.
+void applyProfileDefaults(ref CliGlobalOptions globals) {
+  const Profile profile = globals.profile;
+  globals.cliDb = profile.db;
+  if (profile.format.length > 0) {
+    globals.formatStr = profile.format;
+  }
+  if (profile.color.length > 0) {
+    globals.colorStr = profile.color;
+  }
+  globals.fullHash = profile.fullHash.get(globals.fullHash);
+  globals.busyTimeoutMs = profile.busyTimeoutMs.get(globals.busyTimeoutMs);
+}
+
+/// Fills thumbnail options missing on the command line from the profile. They
+/// are ignored for output which does not support thumbnails.
+CliGlobalOptions withProfileThumbs(
+  in CliGlobalOptions globals,
+  OutputFormat format
+) {
+  CliGlobalOptions res = globals;
+  if (format != OutputFormat.html || globals.outputPath.length == 0) {
+    return res;
+  }
+  const Profile profile = globals.profile;
+  if (res.thumbsDb.length == 0) {
+    res.thumbsDb = profile.thumbsDb;
+  }
+  if (res.thumbsDb.length == 0) {
+    return res;
+  }
+  if (res.thumbsDataDir.length == 0) {
+    res.thumbsDataDir = profileDataDir(profile, globals.thumbsDb);
+  }
+  if (res.thumbSizeStr.length == 0) {
+    res.thumbSizeStr = profile.thumbSize;
+  }
+  if (res.thumbFormatStr.length == 0) {
+    res.thumbFormatStr = profile.thumbFormat;
+  }
+  return res;
 }
 
 bool parseColorMode(string colorStr, out ColorMode colorMode) {
@@ -261,7 +313,7 @@ bool buildOutputOptions(
     && shouldColorize(colorMode);
   opts.fullHash = globals.fullHash;
   opts.outputPath = globals.outputPath;
-  return populateThumbOptions(globals, opts);
+  return populateThumbOptions(withProfileThumbs(globals, opts.format), opts);
 }
 
 bool populateThumbOptions(
@@ -383,6 +435,46 @@ unittest {
   OutputOptions htmlFlagOpts;
   assert(buildOutputOptions(htmlFlagGlobals, htmlFlagOpts));
   assert(htmlFlagOpts.format == OutputFormat.html);
+
+  // Test profile defaults, command line overrides and thumbnail settings
+  {
+    TempDir profTmp = TempDir("app_profile");
+    const string prof = profTmp.subPath("my.json");
+    write(prof, `{"db": "a.db", "thumbs-db": "t.db", "thumb-size": 128,
+      "thumbs-data-dir": "td", "format": "csv", "full-hash": true}`);
+
+    string[] profArgs = ["listremo", "-p", prof, "list"];
+    CliGlobalOptions g;
+    assert(parseGlobalOptions(profArgs, g));
+    assert(profArgs == ["listremo", "list"]);
+    assert(g.cliDb == profTmp.subPath("a.db"));
+    OutputOptions o;
+    assert(buildOutputOptions(g, o));
+    assert(o.format == OutputFormat.csv && o.fullHash);
+    assert(o.thumbs.thumbsDbPath.length == 0);
+
+    profArgs = [
+      "listremo", "--db", "b.db", "--html", "-o", "r.html",
+      "--full-hash=false", "--profile", prof, "list"
+    ];
+    assert(parseGlobalOptions(profArgs, g));
+    assert(g.cliDb == "b.db");
+    assert(buildOutputOptions(g, o));
+    assert(o.format == OutputFormat.html && !o.fullHash);
+    assert(o.thumbs.thumbsDbPath == profTmp.subPath("t.db"));
+    assert(o.thumbs.dataDir == profTmp.subPath("td"));
+    assert(o.thumbs.hasSize && o.thumbs.size == 128);
+
+    g.thumbsDb = "/other/thumbs.db";
+    assert(buildOutputOptions(g, o));
+    assert(o.thumbs.thumbsDbPath == "/other/thumbs.db");
+    assert(o.thumbs.dataDir != profTmp.subPath("td"));
+
+    // Typed --thumbs-db is still rejected without HTML output
+    profArgs = ["listremo", "-p", prof, "--thumbs-db", "t.db", "list"];
+    assert(parseGlobalOptions(profArgs, g));
+    assert(!buildOutputOptions(g, o));
+  }
 
   // Test conflicting csv and html flags
   string[] formatConflictArgs = ["listremo", "--csv", "--html"];

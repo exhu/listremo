@@ -9,6 +9,9 @@ void printThumbUsage() {
   writeln("Usage: listremo-thumb [global options] <command> [command options]");
   writeln();
   writeln("Global options:");
+  writeln("  -p, --profile <name|path>");
+  writeln("                         Load options from a JSON profile");
+  writeln("                         (~/.config/listremo/<name>.json)");
   writeln("  --db <path>            Path to listremo catalog DB (read-only)");
   writeln("  --thumbs-db <path>     Path to thumbnails SQLite DB");
   writeln("  --data-dir <path>      Directory for external thumbnails");

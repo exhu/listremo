@@ -10,6 +10,9 @@
   tables.
 - Increment appVersion in source/orglistremo/app_version.d after introducing
   changes or bug fixes.
+- When adding a global option that is useful in a profile, also add it to
+  source/orglistremo/profile.d, assets/orglistremo/default.json and the
+  profile key table in README.md.
 - Update CHANGELOG.md with a brief description of new features or changes when
   introducing changes.
 - When asked to review code produce improvement plan as markdown file with

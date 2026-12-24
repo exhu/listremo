@@ -4,6 +4,7 @@ import orglistremo.cli.context : DbContext;
 import orglistremo.config :
   resolveDbPath, resolveThumbsDataDir, resolveThumbsDbPath;
 import orglistremo.db.connection : DbOpenResult;
+import orglistremo.profile : extractProfile, Profile, profileDataDir;
 import orglistremo.thumb.cli.context : ThumbContext;
 import orglistremo.thumb.cli.delete_cmd : handleThumbDeleteCommand;
 import orglistremo.thumb.cli.export_cmd : handleThumbExportCommand;
@@ -65,11 +66,19 @@ struct ThumbGlobalOptions {
 }
 
 bool parseGlobalOptions(ref string[] args, out ThumbGlobalOptions globals) {
+  Profile profile;
+  if (!extractProfile(args, profile)) {
+    return false;
+  }
+  globals.cliCatalogDb = profile.db;
+  globals.busyTimeoutMs = profile.busyTimeoutMs.get(globals.busyTimeoutMs);
+
   try {
     getopt(
       args,
       config.passThrough,
       config.caseSensitive,
+      // --profile is handled by extractProfile
       "db", "Path to listremo catalog SQLite database", &globals.cliCatalogDb,
       "thumbs-db", "Path to thumbnails SQLite database", &globals.cliThumbsDb,
       "data-dir", "Directory for external thumbnails", &globals.cliDataDir,
@@ -77,11 +86,18 @@ bool parseGlobalOptions(ref string[] args, out ThumbGlobalOptions globals) {
       &globals.busyTimeoutMs,
       "help|h", "Display this help message", &globals.showHelp
     );
-    return true;
   } catch (Exception e) {
     stderr.writefln("Error parsing global options: %s", e.msg);
     return false;
   }
+
+  if (globals.cliDataDir.length == 0) {
+    globals.cliDataDir = profileDataDir(profile, globals.cliThumbsDb);
+  }
+  if (globals.cliThumbsDb.length == 0) {
+    globals.cliThumbsDb = profile.thumbsDb;
+  }
+  return true;
 }
 
 bool openThumbContext(in ThumbGlobalOptions globals, out ThumbContext ctx) {
@@ -198,6 +214,28 @@ unittest {
       "listremo-thumb", "--db", sMissing, "--thumbs-db", sThumbs,
       "delete", "--formats", "webp", "--dry-run"
     ]) == 0);
+  }
+
+  {
+    TempDir profTmp = TempDir("thumb_profile");
+    const string prof = profTmp.subPath("my.json");
+    write(prof, `{"db": "a.db", "thumbs-db": "t.db", "format": "html",
+      "thumbs-data-dir": "td"}`);
+    assert(runThumbApp(["listremo-thumb", "-p", prof, "status"]) == 0);
+    assert(exists(profTmp.subPath("t.db")));
+
+    string[] profArgs = ["listremo-thumb", "-p", prof, "status"];
+    ThumbGlobalOptions g;
+    assert(parseGlobalOptions(profArgs, g));
+    assert(g.cliCatalogDb == profTmp.subPath("a.db"));
+    assert(g.cliDataDir == profTmp.subPath("td"));
+
+    profArgs = [
+      "listremo-thumb", "-p", prof, "--thumbs-db", "/o/t.db", "status"
+    ];
+    assert(parseGlobalOptions(profArgs, g));
+    assert(g.cliThumbsDb == "/o/t.db");
+    assert(g.cliDataDir.length == 0);
   }
 
   if (!isExecutableAvailable("ffmpeg")) {

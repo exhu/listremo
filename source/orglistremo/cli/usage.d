@@ -58,6 +58,8 @@ Migrate Options:
   --no-backup                  Skip saving a database backup
 
 Global Options:
+  -p, --profile <name|path>    Load options from a JSON profile
+                               (~/.config/listremo/<name>.json)
   --db <path>                  SQLite database path
   --format <console|csv|html>  Output format (default: console)
   --csv                        Shorthand for --format csv

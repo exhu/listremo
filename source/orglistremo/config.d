@@ -29,6 +29,17 @@ string resolveThumbsDataDir(string thumbsDbPath, string cliDir = null) {
   return buildPath(resolveDataDir(), "thumbs_data");
 }
 
+/// Values containing '/' or ending in ".json" are file paths, other values
+/// name a file in the configuration directory.
+string resolveProfilePath(string nameOrPath) {
+  import std.algorithm.searching : canFind, endsWith;
+
+  if (nameOrPath.canFind('/') || nameOrPath.endsWith(".json")) {
+    return expandTilde(nameOrPath);
+  }
+  return buildPath(resolveConfigDir(), nameOrPath ~ ".json");
+}
+
 void ensureDbDirectory(string dbPath) {
   if (dbPath == ":memory:") {
     return;
@@ -40,6 +51,14 @@ void ensureDbDirectory(string dbPath) {
 }
 
 private:
+
+string resolveConfigDir() {
+  const string xdgConfig = environment.get("XDG_CONFIG_HOME", null);
+  if (xdgConfig.length > 0) {
+    return buildPath(xdgConfig, "listremo");
+  }
+  return buildPath(expandTilde("~/.config"), "listremo");
+}
 
 string resolveDataDir() {
   const string xdgData = environment.get("XDG_DATA_HOME", null);
@@ -70,6 +89,14 @@ unittest {
   assert(
     resolveThumbsDataDir("/custom/thumbs.db", "/override/dir") ==
       "/override/dir"
+  );
+
+  // Profile names and paths
+  assert(resolveProfilePath("my.json") == "my.json");
+  assert(resolveProfilePath("dir/my") == "dir/my");
+  assert(resolveProfilePath("~/my.json") == expandTilde("~/my.json"));
+  assert(
+    resolveProfilePath("my") == buildPath(resolveConfigDir(), "my.json")
   );
 
   // In-memory does not create directories

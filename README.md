@@ -102,6 +102,8 @@ The application answers key questions about cataloged storage:
 
 ### Global Options
 
+- `-p, --profile <name|path>`: Load options from a JSON profile (see
+  [Profiles](#profiles)).
 - `--db <path>`: Path to SQLite database file.
 - `--format <console|csv|html>`: Output format (default: `console`).
 - `--csv`: Shorthand for `--format csv`.
@@ -123,6 +125,52 @@ The application answers key questions about cataloged storage:
 - `--full-hash`: Display full 64-character SHA-256 hashes in console output.
 - `--busy-timeout <ms>`: SQLite busy timeout in milliseconds (default: `60000`).
 - `-h, --help`: Display the help message and exit.
+
+### Profiles
+
+A profile is a JSON file with options you would otherwise repeat on every call.
+Both `listremo` and `listremo-thumb` can use the same profile:
+
+```bash
+listremo -p my list 'tux%'
+listremo-thumb -p my status
+```
+
+A bare name such as `my` loads `$XDG_CONFIG_HOME/listremo/my.json` (default
+`~/.config/listremo/my.json`). A value containing `/` or ending in `.json` is
+used as a file path.
+
+[`assets/orglistremo/default.json`](assets/orglistremo/default.json) lists all
+supported keys. It is never loaded automatically; copy it, then edit the values
+and remove the keys you do not need:
+
+```bash
+mkdir -p ~/.config/listremo
+cp assets/orglistremo/default.json ~/.config/listremo/my.json
+```
+
+| Key               | Value                              | Used by  |
+|-------------------|------------------------------------|----------|
+| `db`              | path                               | both     |
+| `thumbs-db`       | path                               | both     |
+| `thumbs-data-dir` | path (`--data-dir` in thumbnailer) | both     |
+| `thumb-size`      | pixels or preset name              | listremo |
+| `thumb-format`    | `webp`, `jpeg`, `png`, `jxl`       | listremo |
+| `format`          | `console`, `csv`, `html`           | listremo |
+| `color`           | `auto`, `always`, `never`          | listremo |
+| `full-hash`       | `true`, `false`                    | listremo |
+| `busy-timeout`    | milliseconds                       | both     |
+
+- Command line options override the profile, and the profile overrides
+  environment variables.
+- `null` leaves an option unset. Unknown keys are errors.
+- `~` is expanded in paths. Relative paths start at the profile's directory.
+- `listremo` uses the thumbnail keys only for HTML output with `-o`/`--output`
+  and ignores them otherwise.
+- `thumbs-data-dir` is ignored when `--thumbs-db` on the command line replaces
+  the profile's `thumbs-db`.
+- `thumb-size` and `thumb-format` only select thumbnails for HTML reports. They
+  do not change what `listremo-thumb generate` creates.
 
 ### Commands
 
@@ -193,6 +241,8 @@ opens the main catalog database read-only and stores thumbnails in a separate
 
 ### Global Options
 
+- `-p, --profile <name|path>`: Load options from a JSON profile (see
+  [Profiles](#profiles)).
 - `--db <path>`: Path to `listremo` catalog DB, opened read-only (default:
   `LISTREMO_DB` or `$XDG_DATA_HOME/listremo/listremo.db`).
 - `--thumbs-db <path>`: Path to thumbnails SQLite DB (default:

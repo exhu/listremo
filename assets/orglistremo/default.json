@@ -1,0 +1,11 @@
+{
+  "db": "~/.local/share/listremo/listremo.db",
+  "thumbs-db": "~/.local/share/listremo/thumbs.db",
+  "thumbs-data-dir": "~/.local/share/listremo/thumbs_data",
+  "thumb-size": null,
+  "thumb-format": null,
+  "format": "console",
+  "color": "auto",
+  "full-hash": false,
+  "busy-timeout": 60000
+}
